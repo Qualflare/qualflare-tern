@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      LUAU_VERSION: "0.749"
+      LUAU_LSP_VERSION: "1.70.1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install luau and luau-lsp
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o luau.zip "https://github.com/luau-lang/luau/releases/download/${LUAU_VERSION}/luau-ubuntu.zip"
+          curl -fsSL -o lsp.zip "https://github.com/JohnnyMorganz/luau-lsp/releases/download/${LUAU_LSP_VERSION}/luau-lsp-linux-x86_64.zip"
+          unzip -o -q luau.zip -d "$RUNNER_TEMP/bin"
+          unzip -o -q lsp.zip -d "$RUNNER_TEMP/bin"
+          chmod +x "$RUNNER_TEMP/bin/luau" "$RUNNER_TEMP/bin/luau-lsp"
+          rm luau.zip lsp.zip
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Analyzer and tests
+        run: scripts/check.sh

@@ -65,11 +65,10 @@ Settings live in the plugin's `kv.json` (`<state>/plugin-data/qualflare/`):
 ```sh
 tern plugin link .            # load it from this folder; saving reloads it
 tern plugin types .           # regenerate tern.d.luau after upgrading Tern
-luau-lsp analyze --platform=standard --definitions=@tern=tern.d.luau host.luau window.luau lib/*.luau
-python3 tests/bundle.py /tmp/qf-tests.luau && luau /tmp/qf-tests.luau
+scripts/check.sh              # analyzer, then tests (or: scripts/check.sh analyze|test)
 ```
 
-The tests run the plugin's handlers against a stand-in `tern` API (`tests/stub.luau`). `tests/bundle.py` puts everything in one chunk because the Luau CLI gives modules read-only globals. Plugin logs: start Tern with `STENCIL_LOG=warn,stencil=info,tern::plugin=debug`.
+`scripts/check.sh` needs `luau` and `luau-lsp` on PATH (or `LUAU_LSP` pointing at luau-lsp) and fails on any analyzer diagnostic or failed test; CI runs the same script on every push to main and every pull request. The tests run the plugin's handlers against a stand-in `tern` API (`tests/stub.luau`). `tests/bundle.py` puts everything in one chunk because the Luau CLI gives modules read-only globals. `tests/fixtures/contract/` holds copies of qf's contract fixtures (qualflare-cli `cmd/testdata/contract/`, source commit in `SOURCE`), so the views are tested against what qf really prints. Plugin logs: start Tern with `STENCIL_LOG=warn,stencil=info,tern::plugin=debug`.
 
 ## License
 

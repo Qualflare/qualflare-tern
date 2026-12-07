@@ -1602,6 +1602,76 @@ test("polish: the Dashboard button has its own icon", function()
 	eq(b.p.props.icon, "gauge")
 end)
 
+---------------------------------------------------------------------------
+-- contract: qf's own fixtures (tests/fixtures/contract, copied from qualflare-cli)
+---------------------------------------------------------------------------
+
+local F = require("./fixtures")
+
+test("contract: launches-list fixture is what the tab renders", function()
+	local d = tern.json.decode(F["contract/launches-list.json"])
+	eq(type(d.paging.page), "number")
+	eq(type(d.paging.pages), "number")
+	eq(type(d.paging.perPage), "number")
+	eq(type(d.paging.totalItems), "number")
+	local items = views.items(d)
+	assert(items ~= nil and #items > 0, "launches-list has items")
+	has(S.text(views.launches_table(items)), tostring(items[1].seq))
+end)
+
+test("contract: overview fixture drives the dashboard", function()
+	local d = tern.json.decode(F["contract/overview.json"])
+	eq(#d.kpis, 6)
+	local keys: { [string]: boolean } = {}
+	for _, kpi in d.kpis do
+		keys[kpi.key] = true
+	end
+	for _, k in { "successRate", "flakeRate", "launchP90", "automationRate", "defectsOpened", "launches" } do
+		eq(keys[k], true, `kpi {k}`)
+	end
+	for _, kpi in d.kpis do
+		for _, f in { "key", "label", "unit", "latest", "trend", "values" } do
+			assert(kpi[f] ~= nil, `kpi {kpi.key} has {f}`)
+		end
+		-- null in the contract: the decoder drops null object members
+		for _, f in { "previous", "percentChange", "target" } do
+			assert(kpi[f] == nil or type(kpi[f]) == "number", `kpi {kpi.key} {f} is nil or a number`)
+		end
+	end
+	eq(type(d.window.from), "string")
+	eq(type(d.window.to), "string")
+	eq(type(d.window.days), "number")
+	eq(type(d.warnings), "table")
+	eq(#d.buckets, #d.kpis[1].values)
+	local v = dashboard.view({ identifier = "demo-app", projects = { "demo-app" }, days = d.window.days, data = d, outdated = false, loading = false, now = os.time(), menu_open = false })
+	for _, kpi in d.kpis do
+		has(S.text(v.main), kpi.label)
+	end
+end)
+
+test("contract: clusters-list fixture decodes to items with paging", function()
+	local d = tern.json.decode(F["contract/clusters-list.json"])
+	assert(views.items(d) ~= nil, "clusters-list has items")
+	eq(type(d.paging.totalItems), "number")
+end)
+
+test("contract: the collect lens reads the new success line", function()
+	local L = S.lenses.collect
+	local s = L.open({ args = { "demo-app" } }, S.effect_cx())
+	for _, l in lines("Processing 2 test result file(s)...\nOK Test results collected successfully (launch #12; 5 tests: 4 passed, 1 failed, 0 skipped, 0 errors)") do
+		L.line(s, l)
+	end
+	L.finish(s, 0)
+	local v = L.view(s)
+	local t = S.text(v)
+	has(t, "2 file(s)")
+	has(t, "launch #12")
+	has(t, "4 passed")
+	assert(find(v, function(n)
+		return n.k == "button" and n.p.text == "Open launches"
+	end), "an Open launches button")
+end)
+
 print(`{passed} passed, {failed} failed, {pending} pending`)
 if failed > 0 then
 	error("tests failed")
