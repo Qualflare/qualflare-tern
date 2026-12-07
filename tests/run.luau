@@ -669,6 +669,70 @@ test("route_links=false passes every Qualflare link", function()
 	eq(S.routes[1]({ url = "https://app.qualflare.com/project/demo-app/launches?p=launch&p.seq=42", pane = 1, mods = {} }, S.window_cx(1)), nil)
 end)
 
+-- What Carly hands an export: records the outcome instead of answering.
+local function fake_call(): any
+	local call: any = { failed = nil, replied = nil }
+	function call:fail(msg: string)
+		self.failed = msg
+	end
+	function call:reply(data: any)
+		self.replied = data
+	end
+	function call:wait(_ms: number) end
+	return call
+end
+
+test("carly launches export refuses an identifier that is a qf subcommand", function()
+	for _, id in { "login", "logout", "validate" } do
+		local call = fake_call()
+		S.exports.launches.fn(id, S.window_cx(nil), call)
+		has(call.failed or "", "Not a Qualflare identifier")
+		eq(call.replied, nil, `no reply for {id}`)
+	end
+	eq(#S.runs, 0, "no qf run")
+end)
+
+test("carly clusters export refuses flag-like ids", function()
+	for _, id in { "--help", "-x", "a b" } do
+		local call = fake_call()
+		S.exports.clusters.fn(id, S.window_cx(nil), call)
+		has(call.failed or "", "Not a Qualflare identifier")
+	end
+	eq(#S.runs, 0, "no qf run")
+end)
+
+test("carly launches export runs qf for a valid id", function()
+	S.process["/bin/qf web launches list"] = { status = 0, stdout = LAUNCHES, stderr = "", timed_out = false }
+	local call = fake_call()
+	S.exports.launches.fn("web", S.window_cx(nil), call)
+	eq(call.failed, nil, "no failure")
+	assert(call.replied ~= nil, "replied")
+	eq(#S.runs, 1)
+	eq(table.concat(S.runs[1], " "), "/bin/qf web launches list")
+	eq(#S.runs[1], 4)
+end)
+
+test("carly export falls back to the focused project when no id is given", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.panes = { { pane = 3, kind = "terminal", cwd = "/w/repo", title = "" } }
+	S.process["/bin/qf demo-app launches list"] = { status = 0, stdout = LAUNCHES, stderr = "", timed_out = false }
+	local call = fake_call()
+	S.exports.launches.fn(nil, S.window_cx(3), call)
+	eq(call.failed, nil, "no failure")
+	assert(call.replied ~= nil, "replied")
+	eq(table.concat(S.runs[1], " "), "/bin/qf demo-app launches list")
+end)
+
+test("known_identifiers drops entries that are not identifiers", function()
+	S.kv.known_identifiers = { "login", "web" }
+	S.panes = { { pane = 1, kind = "terminal", cwd = "/elsewhere", title = "" } }
+	eq(S.routes[1]({ url = "https://app.qualflare.com/project/login/launches?p=launch&p.seq=3", pane = 1, mods = {} }, S.window_cx(1)), nil)
+	local d = S.routes[1]({ url = "https://app.qualflare.com/project/web/launches?p=launch&p.seq=3", pane = 1, mods = {} }, S.window_cx(1))
+	eq(d.block, "qualflare.launches")
+	eq(d.args[1], "web")
+	eq(d.args[2], "3")
+end)
+
 test("bridge fix starts omp at the project root; upload types into a terminal", function()
 	S.files["/w/repo/.qualflare/test-state.md"] = STATE
 	S.files["/w/repo/qualflare-results/.keep"] = ""

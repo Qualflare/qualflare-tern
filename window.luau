@@ -226,7 +226,7 @@ local function known_identifiers(cwd: string?): { string }
 	local saved = tern.kv.get("known_identifiers")
 	if type(saved) == "table" then
 		for _, id in saved do
-			if type(id) == "string" then
+			if type(id) == "string" and project.is_identifier(id) then
 				table.insert(list, id)
 			end
 		end
@@ -311,12 +311,21 @@ end)
 -- Carly: read-only exports and request context
 ---------------------------------------------------------------------------
 
-local function identifier_or_focused(cx: WindowCx, id: string?): string?
-	if type(id) == "string" and id ~= "" then
-		return id
+-- The identifier an export reads: an explicit one only when it is a real
+-- identifier (never a qf command or a flag), else the focused pane's
+-- project. The second value says why there is none.
+local function identifier_or_focused(cx: WindowCx, id: string?): (string?, string?)
+	if id ~= nil and id ~= "" then
+		if type(id) == "string" and project.is_identifier(id) then
+			return id, nil
+		end
+		return nil, "Not a Qualflare identifier: pass one from qf projects, or focus a pane inside a project."
 	end
 	local proj = focused_project(cx)
-	return if proj then proj.package.identifier else nil
+	if proj then
+		return proj.package.identifier, nil
+	end
+	return nil, "No Qualflare project: pass a qf identifier, or focus a pane inside a project."
 end
 
 local function read_export(name: string, sub: string, doc: string)
@@ -324,9 +333,9 @@ local function read_export(name: string, sub: string, doc: string)
 		sig = "(identifier: string?) -> {items: {any}}",
 		doc = doc,
 	}, function(id: string?, cx: WindowCx, call: ExportCall)
-		local ident = identifier_or_focused(cx, id)
+		local ident, why = identifier_or_focused(cx, id)
 		if ident == nil then
-			call:fail("No Qualflare project: pass a qf identifier, or focus a pane inside a project.")
+			call:fail(why :: string)
 			return call:wait(1000)
 		end
 		qf.read({ ident :: string, sub, "list" }, nil, function(r)
