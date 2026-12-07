@@ -194,6 +194,26 @@ test("qf.bin: an empty PATH entry is skipped", function()
 	eq(qf.bin(), "/a/bin/qf")
 end)
 
+test("qf: reads give qf 15s and a 30s kill backstop", function()
+	qf.read({ "demo-app", "launches", "list" }, nil, function() end)
+	eq(S.last_opts.timeout_ms, 30000)
+	eq(S.last_opts.env.QF_TIMEOUT, "15s")
+end)
+
+test("qf: a QF_TIMEOUT the user set is left alone", function()
+	S.env.QF_TIMEOUT = "45s"
+	qf.read({ "demo-app", "launches", "list" }, nil, function() end)
+	eq(S.last_opts.env == nil or S.last_opts.env.QF_TIMEOUT == nil, true, "QF_TIMEOUT passed over the user's own")
+end)
+
+test("qf: no token variable is ever passed", function()
+	S.env.QF_TOKEN = "qfp_secret"
+	qf.read({ "demo-app", "launches", "list" }, nil, function() end)
+	for k in S.last_opts.env or {} do
+		eq(string.find(k, "TOKEN", 1, true), nil, `{k} passed to qf`)
+	end
+end)
+
 ---------------------------------------------------------------------------
 -- host.luau
 ---------------------------------------------------------------------------

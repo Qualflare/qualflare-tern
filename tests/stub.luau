@@ -230,8 +230,9 @@ tern = {
 		end,
 	},
 	process = {
-		run = function(argv, _opts, cb)
+		run = function(argv, opts, cb)
 			table.insert(S.runs, argv)
+			S.last_opts = opts
 			local key = table.concat(argv, " ")
 			local res = S.process[key]
 			if res == nil then

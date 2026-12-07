@@ -126,14 +126,21 @@ end
 export type Result = { ok: boolean, data: any?, status: number, err: string?, out: string?, stderr: string? }
 
 -- Runs `qf <args>`; spawn failures (almost always `qf` missing) come back as
--- status 127 with an install hint.
+-- status 127 with an install hint. qf gets QF_TIMEOUT=15s (unless the user
+-- exported their own) so it gives up and exits 7 on its own; the 30 s kill is
+-- only a backstop. No token variable is ever passed (qf reads its own).
 local function spawn(args: { string }, cwd: string?, cb: (ProcessResult?, string?) -> ())
 	local argv = { M.bin() }
 	for _, a in args do
 		table.insert(argv, a)
 	end
+	local opts: ProcessOptions = { cwd = cwd, timeout_ms = 30000 }
+	local user_timeout = tern.getenv("QF_TIMEOUT")
+	if user_timeout == nil or user_timeout == "" then
+		opts.env = { QF_TIMEOUT = "15s" }
+	end
 	local ok, err = pcall(function()
-		tern.process.run(argv, { cwd = cwd, timeout_ms = 20000 }, function(res: ProcessResult)
+		tern.process.run(argv, opts, function(res: ProcessResult)
 			cb(res, nil)
 		end)
 	end)
