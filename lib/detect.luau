@@ -15,17 +15,27 @@ function M.words(line: string): { string }
 	return out
 end
 
--- Drops what comes before the real program: `VAR=value` assignments and
--- wrappers such as `npx`, `bunx`, `pnpm exec`, `env`, `time`.
+-- Drops what comes before the real program: `VAR=value` assignments,
+-- wrappers such as `npx`, `bunx`, `env`, `time` with their leading flags
+-- (`npx --yes`, `env -i`, `sudo -E`), `pnpm exec`/`npm exec`/`pnpm dlx`, and
+-- two-word runners such as `bundle exec` and `uv run`.
 function M.strip_wrappers(words: { string }): { string }
 	local WRAPPERS = { npx = 1, bunx = 1, env = 1, time = 1, sudo = 1, dotenv = 1 }
-	local MANAGERS = { pnpm = 1, yarn = 1, bun = 1, npm = 1 } -- `pnpm exec x`, `yarn x`
+	local MANAGERS = { pnpm = 1, yarn = 1, bun = 1, npm = 1 } -- `pnpm exec x`, `pnpm dlx x`
+	local TWO_WORD: { [string]: string } = { bundle = "exec", uv = "run", poetry = "run", pipenv = "run", pdm = "run", rye = "run" }
+	local wrapped = false
 	local i = 1
 	while i <= #words do
 		local w = words[i]
-		if string.match(w, "^[%a_][%w_]*=") or WRAPPERS[w] then
+		if string.match(w, "^[%a_][%w_]*=") then
 			i += 1
-		elseif MANAGERS[w] and (words[i + 1] == "exec" or words[i + 1] == "dlx") then
+		elseif WRAPPERS[w] then
+			wrapped = true
+			i += 1
+		elseif wrapped and string.sub(w, 1, 1) == "-" then
+			i += 1
+		elseif (TWO_WORD[w] ~= nil and TWO_WORD[w] == words[i + 1]) or (MANAGERS[w] and (words[i + 1] == "exec" or words[i + 1] == "dlx")) then
+			wrapped = true
 			i += 2
 		else
 			break
@@ -41,9 +51,11 @@ local ALWAYS: { [string]: boolean } = {
 	mocha = true,
 	pytest = true,
 	["py.test"] = true,
-	detox = true,
 	maestro = true,
 	["cucumber-js"] = true,
+	rspec = true,
+	phpunit = true,
+	xctest = true,
 	-- Qualflare's own wrappers for Go and Maestro
 	["qualflare-go"] = true,
 	["qualflare-maestro"] = true,
@@ -57,13 +69,34 @@ local SUBCOMMAND: { [string]: string } = {
 	playwright = "test",
 	cypress = "run",
 	wdio = "run",
+	detox = "test",
+	dotnet = "test",
 }
 
 local PACKAGE_MANAGERS: { [string]: boolean } = { npm = true, pnpm = true, yarn = true, bun = true }
 
--- Script and target names that mean tests: `test`, `test:e2e`, `test-ci`, `e2e`, `e2e:ci`.
+-- Package-manager flags that take the next word as their value
+-- (`pnpm --filter web test`, `npm --prefix web test`).
+local MANAGER_VALUE_FLAGS: { [string]: boolean } = {
+	["--filter"] = true,
+	["-F"] = true,
+	["--prefix"] = true,
+	["--dir"] = true,
+	["-C"] = true,
+	["--cwd"] = true,
+	["--workspace"] = true,
+}
+
+-- `make`/`just` flags that take the next word as their value (`make -C dir`).
+local MAKE_VALUE_FLAGS: { [string]: boolean } = { ["-C"] = true, ["-f"] = true, ["--directory"] = true, ["--file"] = true }
+
+-- Script and target names that mean tests: `test`, `tests`, `e2e`, and
+-- `test:e2e`, `test-ci`, `test_unit`, `e2e:ci` and the like; not `testbed`.
 local function is_test_name(name: string): boolean
-	return string.match(name, "^test") ~= nil or string.match(name, "^e2e") ~= nil
+	if name == "test" or name == "tests" or name == "e2e" then
+		return true
+	end
+	return string.match(name, "^test[:%-_]") ~= nil or string.match(name, "^e2e[:%-_]") ~= nil
 end
 
 -- Whether any argument after the program (flags skipped) satisfies `pred`.
@@ -77,24 +110,15 @@ local function any_arg(words: { string }, pred: (string) -> boolean): boolean
 	return false
 end
 
--- Is `line`, as typed at the prompt, a test run worth offering an upload for?
---
--- `words` is the command with wrappers and `VAR=` prefixes removed, so
--- `CI=1 npx playwright test --project=chromium` arrives as
--- {"playwright", "test", "--project=chromium"}. `words[1]` may still carry a
--- path (`./gradlew`, `node_modules/.bin/jest`).
---
--- Returning true only arms the check: nothing is suggested unless the command
--- also wrote a report file into one of `report_dirs` while it ran.
-function M.is_test_command(line: string): boolean
-	local words = M.strip_wrappers(M.words(line))
+-- Whether one simple command, wrappers already stripped, is a test run.
+local function is_test_words(words: { string }): boolean
 	if #words == 0 then
 		return false
 	end
 	local program = string.match(words[1], "([^/]+)$") or words[1]
 	local sub = words[2]
 
-	-- Runners whose name alone means a test run.
+	-- Runners whose name alone means a test run (`vendor/bin/phpunit` too).
 	if ALWAYS[program] then
 		return true
 	end
@@ -118,17 +142,74 @@ function M.is_test_command(line: string): boolean
 			return a == "test" or a == "verify" or a == "integration-test"
 		end)
 	end
-	-- Package scripts: `npm test`, `npm t`, `npm run test:e2e`, `pnpm e2e`, `bun test`.
-	if PACKAGE_MANAGERS[program] and sub ~= nil then
-		if program == "npm" and sub == "t" then
+	-- Package managers: `npm test`, `npm t`, `npm run test:e2e`, `pnpm e2e`,
+	-- `pnpm --filter web test`, `yarn workspace web test`; anything else is
+	-- the command it runs (`yarn jest`, `pnpm --filter web exec vitest`).
+	if PACKAGE_MANAGERS[program] then
+		local i = 2
+		while i <= #words do
+			local w = words[i]
+			if MANAGER_VALUE_FLAGS[w] or w == "workspace" then
+				i += 2
+			elseif string.sub(w, 1, 1) == "-" then
+				i += 1
+			else
+				break
+			end
+		end
+		local verb = words[i]
+		if verb == nil then
+			return false
+		end
+		if program == "npm" and verb == "t" then
 			return true
 		end
-		local script = if sub == "run" or sub == "run-script" then words[3] else sub
-		return script ~= nil and is_test_name(script)
+		if verb == "run" or verb == "run-script" then
+			local script = words[i + 1]
+			return script ~= nil and is_test_name(script)
+		end
+		if is_test_name(verb) then
+			return true
+		end
+		if verb == "exec" or verb == "dlx" then
+			i += 1
+		end
+		return is_test_words(M.strip_wrappers(table.move(words, i, #words, 1, {})))
 	end
-	-- `make test`, `make -j4 test-e2e`, `just e2e`
+	-- `make test`, `make -j4 test-e2e`, `just e2e`; not `make -C test-fixtures build`.
 	if program == "make" or program == "just" then
-		return any_arg(words, is_test_name)
+		local i = 2
+		while i <= #words do
+			local w = words[i]
+			if MAKE_VALUE_FLAGS[w] then
+				i += 2
+			elseif string.sub(w, 1, 1) ~= "-" and is_test_name(w) then
+				return true
+			else
+				i += 1
+			end
+		end
+	end
+	return false
+end
+
+-- Is `line`, as typed at the prompt, a test run worth offering an upload for?
+--
+-- The line is split on `&&`, `||`, `;` and `|`, and it counts when any part
+-- does: `cd packages/web && npm test`, `go test ./... | tee out.txt`. Each
+-- part has its wrappers and `VAR=` prefixes removed, so
+-- `CI=1 npx playwright test --project=chromium` is looked at as
+-- {"playwright", "test", "--project=chromium"}; the program may still carry a
+-- path (`./gradlew`, `vendor/bin/phpunit`).
+--
+-- Returning true only arms the check: nothing is suggested unless the command
+-- also wrote a report file into one of `report_dirs` while it ran.
+function M.is_test_command(line: string): boolean
+	local parts = string.gsub(string.gsub(line, "&&", ";"), "|", ";")
+	for part in string.gmatch(parts, "[^;]+") do
+		if is_test_words(M.strip_wrappers(M.words(part))) then
+			return true
+		end
 	end
 	return false
 end

@@ -1528,6 +1528,72 @@ else
 	end
 end
 
+test("is_test_command: compound, monorepo and wrapped forms", function()
+	for _, l in {
+		"cd packages/web && npm test",
+		"pnpm --filter web test",
+		"pnpm -r test",
+		"yarn workspace web test",
+		"npm --prefix web test",
+		"yarn jest",
+		"yarn test",
+		"pnpm exec vitest run",
+		"npx --yes jest",
+		"env -i X=1 pytest",
+		"bundle exec rspec",
+		"vendor/bin/phpunit",
+		"uv run pytest",
+		"dotnet test",
+		"go test ./... | tee out.txt",
+		"detox test -c ios",
+		"npm run test:e2e",
+	} do
+		eq(detect.is_test_command(l), true, `expected is_test_command("{l}")`)
+	end
+end)
+
+test("is_test_command: things that are not test runs", function()
+	for _, l in {
+		"make -C test-fixtures build",
+		"detox build",
+		"npm run testbed",
+		"cd test && ls",
+		"yarn build",
+		"pnpm --filter web build",
+		"git commit -m test",
+		"echo hi; npm run lint",
+	} do
+		eq(detect.is_test_command(l), false, `expected not is_test_command("{l}")`)
+	end
+end)
+
+test("monorepo: hooks, find and typed command work end to end", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.files["/w/repo/qualflare-results/.keep"] = ""
+	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
+	local five = {}
+	for i = 1, 5 do
+		table.insert(five, `/w/repo/packages/web/.qualflare/results/junit/T{i}.xml\0`)
+	end
+	S.process["find /w/repo"] = function(argv)
+		local out = if argv[#argv] == "-print0" then table.concat(five) else ""
+		return { status = 0, stdout = out, stderr = "", timed_out = false }
+	end
+	local line = "cd packages/web && pnpm --filter web test"
+	S.fire("command_started", { pane = 3, line = line, cwd = "/w/repo" })
+	eq(S.files["/data/markers/3"], "", "the marker file is written")
+	eq(type(S.kv.last_runs), "table", "last_runs recorded")
+	eq(S.kv.last_runs["/w/repo"], "/data/markers/3")
+	S.fire("command_finished", { pane = 3, line = line, status = 0, took_ms = 4000 })
+	eq(#S.writes, 1)
+	local paths = {}
+	for i = 1, 5 do
+		table.insert(paths, `packages/web/.qualflare/results/junit/T{i}.xml`)
+	end
+	eq(S.writes[1].text, "qf demo-app collect " .. table.concat(paths, " "))
+	eq(S.toasts[#S.toasts][2], "5 new test report(s)")
+end)
+
 
 ---------------------------------------------------------------------------
 -- Qualflare tab helpers
