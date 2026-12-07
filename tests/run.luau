@@ -654,43 +654,16 @@ test("finished qf collect updates the status widget", function()
 	eq(S.kv.last_upload.status, 0, "dry runs don't count")
 end)
 
-test("a test run that writes reports leaves qf collect on the prompt", function()
-	S.files["/w/repo/.qualflare/test-state.md"] = STATE
-	S.files["/w/repo/qualflare-results/.keep"] = ""
-	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
-	S.process["find /w/repo/qualflare-results"] = { status = 0, stdout = "/w/repo/qualflare-results/jest.json\0", stderr = "", timed_out = false }
-	local real = detect.is_test_command
-	detect.is_test_command = function(_line)
-		return true
-	end
-	S.fire("command_started", { pane = 3, line = "npx jest", cwd = "/w/repo" })
-	S.fire("command_finished", { pane = 3, line = "npx jest", status = 1, took_ms = 4000 })
-	detect.is_test_command = real
-	eq(#S.writes, 1)
-	eq(S.writes[1].text, "qf demo-app collect qualflare-results/jest.json")
-	eq(S.toasts[1][2], "1 new test report(s)")
-end)
-
-test("no upload offer when the run wrote nothing new", function()
-	S.files["/w/repo/.qualflare/test-state.md"] = STATE
-	S.files["/w/repo/qualflare-results/.keep"] = ""
-	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
-	S.process["find /w/repo/qualflare-results"] = { status = 0, stdout = "", stderr = "", timed_out = false }
-	local real = detect.is_test_command
-	detect.is_test_command = function(_line)
-		return true
-	end
-	S.fire("command_started", { pane = 3, line = "npx jest", cwd = "/w/repo" })
-	S.fire("command_finished", { pane = 3, line = "npx jest", status = 0, took_ms = 4000 })
-	detect.is_test_command = real
-	eq(#S.writes, 0)
-end)
+-- How `real_find` bends its answer, for a `find` that was stopped or whose
+-- output got damaged: `status` and `timed_out` replace the result's fields,
+-- and `transform` rewrites its stdout last (NULs lost, a name cut short).
+type FindShape = { status: number?, timed_out: boolean?, transform: ((stdout: string) -> string)? }
 
 -- A `find` stub that answers like the real one: the files of `fresh` (all
 -- newer than any marker) and, when argv has no `-newer`, of `old`, that lie
 -- under the folders named in argv. Each file also goes into S.files, so its
--- folders exist.
-local function real_find(fresh: { string }, old: { string }?)
+-- folders exist. `shape` bends the answer (see FindShape).
+local function real_find(fresh: { string }, old: { string }?, shape: FindShape?)
 	for _, f in fresh do
 		S.files[f] = ""
 	end
@@ -719,23 +692,45 @@ local function real_find(fresh: { string }, old: { string }?)
 				end
 			end
 		end
-		return { status = 0, stdout = table.concat(out), stderr = "", timed_out = false }
-	end
-end
-
--- A test command runs and finishes in an idle pane at the root of demo-app;
--- `find` answers `stdout` (and `over`'s fields, such as a timeout).
-local function offer_after(stdout: string, over: any?)
-	S.files["/w/repo/.qualflare/test-state.md"] = STATE
-	S.files["/w/repo/qualflare-results/.keep"] = ""
-	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
-	S.process["find /w/repo/qualflare-results"] = function(_argv)
-		local res: any = { status = 0, stdout = stdout, stderr = "", timed_out = false }
-		for k, v in over or {} do
-			res[k] = v
+		local res = { status = 0, stdout = table.concat(out), stderr = "", timed_out = false }
+		if shape ~= nil then
+			if shape.status ~= nil then
+				res.status = shape.status
+			end
+			if shape.timed_out ~= nil then
+				res.timed_out = shape.timed_out
+			end
+			if shape.transform ~= nil then
+				res.stdout = shape.transform(res.stdout)
+			end
 		end
 		return res
 	end
+end
+
+-- A test command (`line`, `npx jest` by default) runs and finishes in an idle
+-- pane at the root of demo-app, having written `fresh`; `find` answers like
+-- the real one, bent by `shape`.
+local function offer_after(fresh: { string }, shape: FindShape?, line: string?)
+	local cmd = line or "npx jest"
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.files["/w/repo/qualflare-results/.keep"] = ""
+	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
+	real_find(fresh, nil, shape)
+	local real = detect.is_test_command
+	detect.is_test_command = function(_line)
+		return true
+	end
+	S.fire("command_started", { pane = 3, line = cmd, cwd = "/w/repo" })
+	S.fire("command_finished", { pane = 3, line = cmd, status = 1, took_ms = 4000 })
+	detect.is_test_command = real
+end
+
+test("a test run that writes reports leaves qf collect on the prompt", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.files["/w/repo/qualflare-results/.keep"] = ""
+	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
+	real_find({ "/w/repo/qualflare-results/jest.json" })
 	local real = detect.is_test_command
 	detect.is_test_command = function(_line)
 		return true
@@ -743,10 +738,29 @@ local function offer_after(stdout: string, over: any?)
 	S.fire("command_started", { pane = 3, line = "npx jest", cwd = "/w/repo" })
 	S.fire("command_finished", { pane = 3, line = "npx jest", status = 1, took_ms = 4000 })
 	detect.is_test_command = real
-end
+	eq(#S.writes, 1)
+	eq(S.writes[1].text, "qf demo-app collect qualflare-results/jest.json")
+	eq(S.toasts[1][2], "1 new test report(s)")
+end)
+
+test("no upload offer when the run wrote nothing new", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.files["/w/repo/qualflare-results/.keep"] = ""
+	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
+	-- only a report from before the run, which `-newer` leaves out
+	real_find({}, { "/w/repo/qualflare-results/old.json" })
+	local real = detect.is_test_command
+	detect.is_test_command = function(_line)
+		return true
+	end
+	S.fire("command_started", { pane = 3, line = "npx jest", cwd = "/w/repo" })
+	S.fire("command_finished", { pane = 3, line = "npx jest", status = 0, took_ms = 4000 })
+	detect.is_test_command = real
+	eq(#S.writes, 0)
+end)
 
 test("upload offer: find uses -print0", function()
-	offer_after("")
+	offer_after({})
 	local found = false
 	for _, argv in S.runs do
 		if argv[1] == "find" then
@@ -758,11 +772,11 @@ test("upload offer: find uses -print0", function()
 end)
 
 test("upload offer: five junit files are typed as five paths", function()
-	local out = {}
+	local five = {}
 	for i = 1, 5 do
-		table.insert(out, `/w/repo/.qualflare/results/junit/T{i}.xml\0`)
+		table.insert(five, `/w/repo/.qualflare/results/junit/T{i}.xml`)
 	end
-	offer_after(table.concat(out))
+	offer_after(five)
 	eq(#S.writes, 1)
 	eq(
 		S.writes[1].text,
@@ -772,15 +786,16 @@ test("upload offer: five junit files are typed as five paths", function()
 end)
 
 test("upload offer: NUL-separated stdout reaches the offer intact", function()
-	offer_after("/r/qualflare-results/a.json\0/r/qualflare-results/b.xml\0")
+	-- c.json lies outside every searched folder, so find never lists it
+	offer_after({ "/w/repo/qualflare-results/a.json", "/w/repo/qualflare-results/b.xml", "/r/qualflare-results/c.json" })
 	eq(#S.writes, 1)
-	eq(S.writes[1].text, "qf demo-app collect /r/qualflare-results/a.json /r/qualflare-results/b.xml")
+	eq(S.writes[1].text, "qf demo-app collect qualflare-results/a.json qualflare-results/b.xml")
 	eq(S.toasts[1][2], "2 new test report(s)")
 	eq(S.toasts[1][3], "Press Enter to upload them to Qualflare")
 end)
 
 test("upload offer: every file dropped types nothing", function()
-	offer_after("/r/q/a\nb.json\0")
+	offer_after({ "/w/repo/qualflare-results/a\nb.json" })
 	eq(#S.writes, 0)
 	eq(#S.toasts, 1)
 	eq(S.toasts[1][2], "No uploadable reports")
@@ -788,21 +803,27 @@ test("upload offer: every file dropped types nothing", function()
 end)
 
 test("upload offer: the count is the typed count", function()
-	offer_after("/w/repo/qualflare-results/a.json\0/w/repo/qualflare-results/b\nc.json\0")
+	offer_after({ "/w/repo/qualflare-results/a.json", "/w/repo/qualflare-results/b\nc.json" })
 	eq(#S.writes, 1)
 	eq(S.toasts[1][2], "1 new test report(s)")
 end)
 
 test("upload offer: a file name with a newline is not split and is left out", function()
-	offer_after("/w/repo/qualflare-results/a.json\0/w/repo/qualflare-results/b\nc.json\0")
+	offer_after({ "/w/repo/qualflare-results/a.json", "/w/repo/qualflare-results/b\nc.json" })
 	eq(#S.writes, 1)
 	eq(S.writes[1].text, "qf demo-app collect qualflare-results/a.json")
 	eq(S.toasts[1][3], "1 file(s) with unusual names were left out.")
 end)
 
+-- `find` killed mid-answer: the last name loses its end and its NUL
+-- ("b.js" of "b.json").
+local function cut_short(s: string): string
+	return string.sub(s, 1, -4)
+end
+
 test("upload offer: a find that times out types nothing and says so", function()
 	-- killed mid-answer: the last name is cut short ("b.js" of "b.json")
-	offer_after("/w/repo/qualflare-results/a.json\0/w/repo/qualflare-results/b.js", { status = -1, timed_out = true })
+	offer_after({ "/w/repo/qualflare-results/a.json", "/w/repo/qualflare-results/b.json" }, { status = -1, timed_out = true, transform = cut_short })
 	eq(#S.writes, 0)
 	eq(#S.toasts, 1)
 	eq(S.toasts[1][2], "Searching for reports took too long")
@@ -810,7 +831,7 @@ test("upload offer: a find that times out types nothing and says so", function()
 end)
 
 test("upload offer: a last name with no NUL after it is left out", function()
-	offer_after("/w/repo/qualflare-results/a.json\0/w/repo/qualflare-results/b.js")
+	offer_after({ "/w/repo/qualflare-results/a.json", "/w/repo/qualflare-results/b.json" }, { transform = cut_short })
 	eq(#S.writes, 1)
 	eq(S.writes[1].text, "qf demo-app collect qualflare-results/a.json")
 	eq(S.toasts[1][2], "1 new test report(s)")
@@ -818,13 +839,21 @@ end)
 
 test("upload offer: an answer that lost its NUL bytes types nothing", function()
 	-- NULs stripped: two names run together into one path
-	offer_after("/w/repo/qualflare-results/a.json/w/repo/qualflare-results/b.json")
+	offer_after({ "/w/repo/qualflare-results/a.json", "/w/repo/qualflare-results/b.json" }, {
+		transform = function(s)
+			return (string.gsub(s, "%z", ""))
+		end,
+	})
 	eq(#S.writes, 0)
 	eq(S.toasts[#S.toasts][2], "Couldn't read the list of reports")
 	eq(S.toasts[#S.toasts][3], "Nothing was typed.")
 	-- cut at the first NUL: only the first name, with nothing after it
 	S.writes, S.toasts = {}, {}
-	offer_after("/w/repo/qualflare-results/a.json")
+	offer_after({ "/w/repo/qualflare-results/a.json", "/w/repo/qualflare-results/b.json" }, {
+		transform = function(s)
+			return (string.match(s, "^[^%z]*"))
+		end,
+	})
 	eq(#S.writes, 0)
 	eq(S.toasts[#S.toasts][2], "Couldn't read the list of reports")
 end)
@@ -1138,9 +1167,7 @@ test("bridge fix starts omp at the project root; upload types into a terminal", 
 		{ pane = 5, kind = "terminal", cwd = "/elsewhere", title = "", at_prompt = true },
 		{ pane = 4, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = true },
 	}
-	S.process["find /w/repo/qualflare-results"] = function(_argv)
-		return { status = 0, stdout = "/w/repo/qualflare-results/a.json\0", stderr = "", timed_out = false }
-	end
+	real_find({ "/w/repo/qualflare-results/a.json" })
 	S.routes[1]({ url = "qualflare-tern:upload?id=demo-app&root=%2Fw%2Frepo", pane = 3, mods = {} }, cx)
 	eq(S.writes[#S.writes].pane, 4)
 	eq(S.writes[#S.writes].text, "qf demo-app collect qualflare-results/a.json")
@@ -1155,15 +1182,12 @@ test("bridge upload with no terminal in the project says where to open one", fun
 	has(S.toasts[#S.toasts][2], "Open a terminal in /w/repo")
 end)
 
--- The palette's Upload command, run with pane 3 focused; every `find`
--- answers `answer(argv)` on stdout. By default pane 3 is an idle terminal at
--- the root of demo-app.
-local function upload_from(answer: (argv: { string }) -> string, panes: { any }?)
+-- The palette's Upload command, run with pane 3 focused; call `real_find`
+-- first for `find`'s answers. By default pane 3 is an idle terminal at the
+-- root of demo-app.
+local function upload_from(panes: { any }?)
 	S.files["/w/repo/.qualflare/test-state.md"] = STATE
 	S.panes = panes or { { pane = 3, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = true } }
-	S.process["find"] = function(argv)
-		return { status = 0, stdout = answer(argv), stderr = "", timed_out = false }
-	end
 	S.commands.upload.run(S.window_cx(3))
 end
 
@@ -1179,11 +1203,9 @@ local function find_runs(): { { string } }
 end
 
 test("upload command: reports from every report folder are typed", function()
-	S.files["/w/repo/.qualflare/results/a.xml"] = ""
-	S.files["/w/repo/qualflare-results/b.json"] = ""
-	upload_from(function(_argv)
-		return "/w/repo/qualflare-results/b.json\0/w/repo/.qualflare/results/a.xml\0"
-	end)
+	-- c.json lies outside every searched folder, so find never lists it
+	real_find({ "/w/repo/qualflare-results/b.json", "/w/repo/.qualflare/results/a.xml", "/elsewhere/c.json" })
+	upload_from()
 	local f = find_runs()
 	eq(#f, 1)
 	assert(table.find(f[1], "/w/repo/.qualflare/results"), "find skips .qualflare/results: " .. table.concat(f[1], " "))
@@ -1196,12 +1218,10 @@ test("upload command: reports from every report folder are typed", function()
 end)
 
 test("upload command: uses the marker of the last test run", function()
-	S.files["/w/repo/qualflare-results/b.json"] = ""
 	S.kv.last_runs = { ["/w/repo"] = "/data/markers/5" }
 	S.files["/data/markers/5"] = ""
-	upload_from(function(_argv)
-		return "/w/repo/qualflare-results/b.json\0"
-	end)
+	real_find({ "/w/repo/qualflare-results/b.json" })
+	upload_from()
 	local f = find_runs()
 	eq(#f, 1)
 	local i = table.find(f[1], "-newer")
@@ -1212,12 +1232,10 @@ test("upload command: uses the marker of the last test run", function()
 end)
 
 test("upload command: with no new reports it falls back to all and says so", function()
-	S.files["/w/repo/qualflare-results/old.json"] = ""
 	S.kv.last_runs = { ["/w/repo"] = "/data/markers/5" }
 	S.files["/data/markers/5"] = ""
-	upload_from(function(argv)
-		return if table.find(argv, "-newer") then "" else "/w/repo/qualflare-results/old.json\0"
-	end)
+	real_find({}, { "/w/repo/qualflare-results/old.json" })
+	upload_from()
 	eq(#find_runs(), 2)
 	eq(#S.writes, 1)
 	eq(S.writes[1].text, "qf demo-app collect qualflare-results/old.json")
@@ -1228,36 +1246,30 @@ end)
 test("upload command: no reports at all", function()
 	S.files["/w/repo/.qualflare/results/.keep"] = ""
 	S.files["/w/repo/qualflare-results/.keep"] = ""
-	upload_from(function(_argv)
-		return ""
-	end)
+	real_find({})
+	upload_from()
 	eq(#S.writes, 0)
 	eq(S.toasts[#S.toasts][2], "No reports found")
 	eq(S.toasts[#S.toasts][3], "Looked in: .qualflare/results, qualflare-results")
 end)
 
 test("upload command: unusual names are left out and counted", function()
-	S.files["/w/repo/qualflare-results/a.json"] = ""
-	upload_from(function(_argv)
-		return "/w/repo/qualflare-results/a.json\0/w/repo/qualflare-results/b\nc.json\0"
-	end)
+	real_find({ "/w/repo/qualflare-results/a.json", "/w/repo/qualflare-results/b\nc.json" })
+	upload_from()
 	eq(S.writes[1].text, "qf demo-app collect qualflare-results/a.json")
 	eq(S.toasts[#S.toasts][2], "Typed an upload of 1 report(s)")
 	eq(S.toasts[#S.toasts][3], "Check the list, then press Enter. 1 file(s) with unusual names were left out.")
 	S.writes, S.toasts = {}, {}
-	upload_from(function(_argv)
-		return "/w/repo/qualflare-results/b\nc.json\0"
-	end)
+	real_find({ "/w/repo/qualflare-results/b\nc.json" })
+	upload_from()
 	eq(#S.writes, 0)
 	eq(S.toasts[#S.toasts][2], "No uploadable reports")
 	eq(S.toasts[#S.toasts][3], "1 file(s) with unusual names were left out.")
 end)
 
 test("upload command: a busy focused pane is not typed into", function()
-	S.files["/w/repo/qualflare-results/b.json"] = ""
-	upload_from(function(_argv)
-		return "/w/repo/qualflare-results/b.json\0"
-	end, {
+	real_find({ "/w/repo/qualflare-results/b.json" })
+	upload_from({
 		{ pane = 3, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = false },
 		{ pane = 4, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = true },
 	})
@@ -1268,26 +1280,20 @@ test("upload command: a busy focused pane is not typed into", function()
 end)
 
 test("upload command: a parked or non-terminal focused pane is skipped", function()
-	S.files["/w/repo/qualflare-results/b.json"] = ""
-	local function answer(_argv: { string }): string
-		return "/w/repo/qualflare-results/b.json\0"
-	end
-	upload_from(answer, { { pane = 3, kind = "plugin", cwd = "/w/repo", title = "", block = "qualflare.launches" } })
+	real_find({ "/w/repo/qualflare-results/b.json" })
+	upload_from({ { pane = 3, kind = "plugin", cwd = "/w/repo", title = "", block = "qualflare.launches" } })
 	eq(#S.writes, 0)
 	eq(S.toasts[#S.toasts][2], "Open a terminal in /w/repo at its prompt to upload")
-	upload_from(answer, { { pane = 3, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = true, parked = true } })
+	upload_from({ { pane = 3, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = true, parked = true } })
 	eq(#S.writes, 0)
 	eq(S.toasts[#S.toasts][2], "Open a terminal in /w/repo at its prompt to upload")
 end)
 
 test("upload command: a find that times out types nothing and is not retried", function()
-	S.files["/w/repo/qualflare-results/b.json"] = ""
 	S.kv.last_runs = { ["/w/repo"] = "/data/markers/5" }
 	S.files["/data/markers/5"] = ""
-	S.files["/w/repo/.qualflare/test-state.md"] = STATE
-	S.panes = { { pane = 3, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = true } }
-	S.process["find"] = { status = -1, stdout = "", stderr = "", timed_out = true }
-	S.commands.upload.run(S.window_cx(3))
+	real_find({ "/w/repo/qualflare-results/b.json" }, nil, { status = -1, timed_out = true })
+	upload_from()
 	eq(#find_runs(), 1)
 	eq(#S.writes, 0)
 	eq(S.toasts[#S.toasts][2], "Searching for reports took too long")
@@ -1545,9 +1551,7 @@ test("review: upload skips parked panes and prefers the tab's own tab, then focu
 		{ pane = 7, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = true, tab = 2 },
 		{ pane = 8, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = true, tab = 1 },
 	}
-	S.process["find /w/repo/qualflare-results"] = function(_argv)
-		return { status = 0, stdout = "/w/repo/qualflare-results/a.json\0", stderr = "", timed_out = false }
-	end
+	real_find({ "/w/repo/qualflare-results/a.json" })
 	S.routes[1]({ url = "qualflare-tern:upload?id=demo-app&root=%2Fw%2Frepo", pane = 3, mods = {} }, S.window_cx(3))
 	eq(S.writes[#S.writes].pane, 8)
 	eq(S.writes[#S.writes].text, "qf demo-app collect qualflare-results/a.json")
@@ -1903,7 +1907,7 @@ test("Ctrl-C and signals don't get the upload prompt", function()
 	S.files["/w/repo/.qualflare/test-state.md"] = STATE
 	S.files["/w/repo/qualflare-results/.keep"] = ""
 	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
-	S.process["find /w/repo/qualflare-results"] = { status = 0, stdout = "/w/repo/qualflare-results/jest.json\0", stderr = "", timed_out = false }
+	real_find({ "/w/repo/qualflare-results/jest.json" })
 	S.fire("command_started", { pane = 3, line = "npx jest", cwd = "/w/repo" })
 	S.fire("command_finished", { pane = 3, line = "npx jest", status = 130, took_ms = 2000 })
 	eq(#S.writes, 0)
