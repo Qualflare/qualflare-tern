@@ -129,23 +129,43 @@ test("strip_wrappers drops env assignments and runners", function()
 	eq(p[1], "vitest")
 end)
 
-test("collect_targets lists few files, else their common dir", function()
-	local few = detect.collect_targets({ "/r/qualflare-results/a.json", "/r/qualflare-results/b.json" }, "/r")
-	eq(#few, 2)
-	eq(few[1], "qualflare-results/a.json")
-	local many = {}
+test("collect_targets lists every file, never a directory", function()
+	local five = {}
 	for i = 1, 5 do
-		table.insert(many, `/r/.qualflare/results/junit/T{i}.xml`)
+		table.insert(five, `/r/.qualflare/results/junit/T{i}.xml`)
 	end
-	local t = detect.collect_targets(many, "/r")
+	local t = detect.collect_targets(five, "/r")
+	eq(#t, 5)
+	for i = 1, 5 do
+		eq(t[i], `.qualflare/results/junit/T{i}.xml`)
+	end
+end)
+
+test("collect_targets drops names with control characters", function()
+	local t = detect.collect_targets({ "/r/q/a.json", "/r/q/b\27[31m.json", "/r/q/c\r.json" }, "/r")
 	eq(#t, 1)
-	eq(t[1], ".qualflare/results/junit")
+	eq(t[1], "q/a.json")
 end)
 
 test("qf.quote leaves plain paths and quotes the rest", function()
 	eq(qf.quote("qualflare-results/a.json"), "qualflare-results/a.json")
 	eq(qf.quote("my results/a.json"), "'my results/a.json'")
 	eq(qf.quote("it's"), "'it'\\''s'")
+end)
+
+test("qf.is_typable", function()
+	eq(qf.is_typable("a/b.json"), true)
+	eq(qf.is_typable("é.json"), true)
+	eq(qf.is_typable("a\nb"), false)
+	eq(qf.is_typable("a\27b"), false)
+	eq(qf.is_typable("a\127b"), false)
+end)
+
+test("qf.quote_path guards a leading dash or equals", function()
+	eq(qf.quote_path("-x.json"), "./-x.json")
+	eq(qf.quote_path("=a"), "./=a")
+	eq(qf.quote_path("a b/-x"), "'a b/-x'")
+	eq(qf.quote_path("-a b"), "'./-a b'")
 end)
 
 test("qf.explain maps the CLI's exit codes", function()
@@ -574,7 +594,7 @@ test("a test run that writes reports leaves qf collect on the prompt", function(
 	S.files["/w/repo/.qualflare/test-state.md"] = STATE
 	S.files["/w/repo/qualflare-results/.keep"] = ""
 	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
-	S.process["find /w/repo/qualflare-results"] = { status = 0, stdout = "/w/repo/qualflare-results/jest.json\n", stderr = "", timed_out = false }
+	S.process["find /w/repo/qualflare-results"] = { status = 0, stdout = "/w/repo/qualflare-results/jest.json\0", stderr = "", timed_out = false }
 	local real = detect.is_test_command
 	detect.is_test_command = function(_line)
 		return true
@@ -600,6 +620,79 @@ test("no upload offer when the run wrote nothing new", function()
 	S.fire("command_finished", { pane = 3, line = "npx jest", status = 0, took_ms = 4000 })
 	detect.is_test_command = real
 	eq(#S.writes, 0)
+end)
+
+-- A test command runs and finishes in an idle pane at the root of demo-app;
+-- `find` answers `stdout`.
+local function offer_after(stdout: string)
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.files["/w/repo/qualflare-results/.keep"] = ""
+	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
+	S.process["find /w/repo/qualflare-results"] = function(_argv)
+		return { status = 0, stdout = stdout, stderr = "", timed_out = false }
+	end
+	local real = detect.is_test_command
+	detect.is_test_command = function(_line)
+		return true
+	end
+	S.fire("command_started", { pane = 3, line = "npx jest", cwd = "/w/repo" })
+	S.fire("command_finished", { pane = 3, line = "npx jest", status = 1, took_ms = 4000 })
+	detect.is_test_command = real
+end
+
+test("upload offer: find uses -print0", function()
+	offer_after("")
+	local found = false
+	for _, argv in S.runs do
+		if argv[1] == "find" then
+			found = true
+			assert(table.find(argv, "-print0"), "find without -print0: " .. table.concat(argv, " "))
+		end
+	end
+	assert(found, "find never ran")
+end)
+
+test("upload offer: five junit files are typed as five paths", function()
+	local out = {}
+	for i = 1, 5 do
+		table.insert(out, `/w/repo/.qualflare/results/junit/T{i}.xml\0`)
+	end
+	offer_after(table.concat(out))
+	eq(#S.writes, 1)
+	eq(
+		S.writes[1].text,
+		"qf demo-app collect .qualflare/results/junit/T1.xml .qualflare/results/junit/T2.xml .qualflare/results/junit/T3.xml .qualflare/results/junit/T4.xml .qualflare/results/junit/T5.xml"
+	)
+	eq(S.toasts[1][2], "5 new test report(s)")
+end)
+
+test("upload offer: NUL-separated stdout reaches the offer intact", function()
+	offer_after("/r/qualflare-results/a.json\0/r/qualflare-results/b.xml\0")
+	eq(#S.writes, 1)
+	eq(S.writes[1].text, "qf demo-app collect /r/qualflare-results/a.json /r/qualflare-results/b.xml")
+	eq(S.toasts[1][2], "2 new test report(s)")
+	eq(S.toasts[1][3], "Press Enter to upload them to Qualflare")
+end)
+
+test("upload offer: every file dropped types nothing", function()
+	offer_after("/r/q/a\nb.json\0")
+	eq(#S.writes, 0)
+	eq(#S.toasts, 1)
+	eq(S.toasts[1][2], "No uploadable reports")
+	eq(S.toasts[1][3], "1 file(s) with unusual names were left out.")
+end)
+
+test("upload offer: the count is the typed count", function()
+	offer_after("/w/repo/qualflare-results/a.json\0/w/repo/qualflare-results/b\nc.json\0")
+	eq(#S.writes, 1)
+	eq(S.toasts[1][2], "1 new test report(s)")
+end)
+
+test("upload offer: a file name with a newline is not split and is left out", function()
+	offer_after("/w/repo/qualflare-results/a.json\0/w/repo/qualflare-results/b\nc.json\0")
+	eq(#S.writes, 1)
+	eq(S.writes[1].text, "qf demo-app collect qualflare-results/a.json")
+	eq(S.toasts[1][3], "1 file(s) with unusual names were left out.")
 end)
 
 ---------------------------------------------------------------------------
@@ -1264,7 +1357,7 @@ test("Ctrl-C and signals don't get the upload prompt", function()
 	S.files["/w/repo/.qualflare/test-state.md"] = STATE
 	S.files["/w/repo/qualflare-results/.keep"] = ""
 	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
-	S.process["find /w/repo/qualflare-results"] = { status = 0, stdout = "/w/repo/qualflare-results/jest.json\n", stderr = "", timed_out = false }
+	S.process["find /w/repo/qualflare-results"] = { status = 0, stdout = "/w/repo/qualflare-results/jest.json\0", stderr = "", timed_out = false }
 	S.fire("command_started", { pane = 3, line = "npx jest", cwd = "/w/repo" })
 	S.fire("command_finished", { pane = 3, line = "npx jest", status = 130, took_ms = 2000 })
 	eq(#S.writes, 0)

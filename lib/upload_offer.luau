@@ -50,26 +50,45 @@ local function offer_upload(ev: { pane: number }, p: Pending, cx: EffectCx)
 	for _, d in dirs do
 		table.insert(argv, d)
 	end
-	for _, a in { "-type", "f", "-newer", p.marker, "(", "-name", "*.json", "-o", "-name", "*.jsonl", "-o", "-name", "*.xml", ")" } do
+	for _, a in { "-type", "f", "-newer", p.marker, "(", "-name", "*.json", "-o", "-name", "*.jsonl", "-o", "-name", "*.xml", ")", "-print0" } do
 		table.insert(argv, a)
 	end
 	tern.process.run(argv, { timeout_ms = 5000 }, function(res: ProcessResult)
+		-- NUL-separated, so a newline in a file name can't split it in two.
 		local files = {}
-		for f in string.gmatch(res.stdout, "[^\n]+") do
+		for f in string.gmatch(res.stdout, "[^%z]+") do
 			table.insert(files, f)
 		end
 		if #files == 0 or blockutil.busy(ev.pane) then
 			return
 		end
+		local targets = detect.collect_targets(files, p.cwd)
+		-- The names `collect_targets` refused, counted once each.
+		local unusual: { [string]: boolean } = {}
+		local dropped = 0
+		for _, f in files do
+			local r = detect.relative(f, p.cwd)
+			if not unusual[r] and not qf.is_typable(r) then
+				unusual[r] = true
+				dropped += 1
+			end
+		end
+		local left_out = `{dropped} file(s) with unusual names were left out.`
+		if #targets == 0 then
+			pcall(function()
+				cx:toast("info", "No uploadable reports", left_out)
+			end)
+			return
+		end
 		local parts = { "qf", p.project.package.identifier, "collect" }
-		for _, t in detect.collect_targets(files, p.cwd) do
-			table.insert(parts, qf.quote(t))
+		for _, t in targets do
+			table.insert(parts, qf.quote_path(t))
 		end
 		local cmd = table.concat(parts, " ")
 		-- Left on the prompt, not run: the person presses Enter.
 		tern.pane.write(ev.pane, cmd)
 		pcall(function()
-			cx:toast("info", `{#files} new test report(s)`, "Press Enter to upload them to Qualflare")
+			cx:toast("info", `{#targets} new test report(s)`, if dropped > 0 then left_out else "Press Enter to upload them to Qualflare")
 		end)
 	end)
 end

@@ -210,4 +210,20 @@ function M.quote(s: string): string
 	return "'" .. string.gsub(s, "'", "'\\''") .. "'"
 end
 
+-- False when `s` has a control byte (below 0x20, or 0x7f): typed into a pane,
+-- a newline would run the command and an escape would drive the terminal.
+function M.is_typable(s: string): boolean
+	return string.find(s, "[\0-\31\127]") == nil
+end
+
+-- Quotes a file argument; a leading `-` or `=` gets `./` so qf can't read it
+-- as a flag.
+function M.quote_path(p: string): string
+	local c = string.sub(p, 1, 1)
+	if c == "-" or c == "=" then
+		p = "./" .. p
+	end
+	return M.quote(p)
+end
+
 return M

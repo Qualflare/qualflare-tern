@@ -1,6 +1,8 @@
 --!strict
 -- Decides which shell commands are test runs, and where their reports land.
 
+local qf = require("./qf")
+
 local M = {}
 
 -- Splits a command line into words (no quote handling; good enough to look
@@ -164,8 +166,6 @@ function M.report_dirs(root: string, package_path: string, extra: { string }?): 
 	return out
 end
 
--- What to put after `qf <id> collect`: the files themselves when there are a
--- few, else the directory they share (qf merges a directory into one launch).
 -- `p` relative to `cwd` when it is inside it, else unchanged.
 function M.relative(p: string, cwd: string): string
 	if string.sub(p, 1, #cwd + 1) == cwd .. "/" then
@@ -174,29 +174,21 @@ function M.relative(p: string, cwd: string): string
 	return p
 end
 
+-- What to put after `qf <id> collect`: every file, relative to `cwd`, sorted
+-- and without repeats. Names a terminal would act on (control characters) are
+-- dropped, since the command is typed into a pane.
 function M.collect_targets(files: { string }, cwd: string): { string }
-	local function rel(p: string): string
-		return M.relative(p, cwd)
-	end
-	if #files <= 3 then
-		local out = {}
-		for _, f in files do
-			table.insert(out, rel(f))
-		end
-		table.sort(out)
-		return out
-	end
-	-- Longest common directory.
-	local common = string.match(files[1], "^(.*)/[^/]*$") or files[1]
+	local seen: { [string]: boolean } = {}
+	local out = {}
 	for _, f in files do
-		while string.sub(f, 1, #common + 1) ~= common .. "/" do
-			common = string.match(common, "^(.*)/[^/]*$") or "/"
-			if common == "/" then
-				break
-			end
+		local r = M.relative(f, cwd)
+		if not seen[r] and qf.is_typable(r) then
+			seen[r] = true
+			table.insert(out, r)
 		end
 	end
-	return { rel(common) }
+	table.sort(out)
+	return out
 end
 
 return M
