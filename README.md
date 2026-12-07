@@ -63,7 +63,7 @@ Settings live in the plugin's `kv.json` (`<state>/plugin-data/qualflare/`):
 
 The plugin looks for `qf` on every call, in this order: the `qf_path` setting, the `QF_BIN` environment variable, each folder on `PATH`, then `/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`, `~/.local/bin` and `~/go/bin`, and finally plain `qf`. Nothing is remembered, so installing qf or changing `qf_path` works without restarting Tern.
 
-Every `qf` call gets 15 seconds to answer (`QF_TIMEOUT=15s`), after which qf gives up on its own; Tern stops it at 30 seconds only if it hangs. A `QF_TIMEOUT` exported in the environment Tern starts with wins over the 15 seconds.
+Every `qf` call gets 15 seconds to answer (`QF_TIMEOUT=15s`), after which qf gives up on its own; Tern stops any call still running at 30 seconds, which with the 15 seconds only happens if qf hangs. A `QF_TIMEOUT` exported in the environment Tern starts with wins over the 15 seconds (Tern still stops it at 30 seconds).
 
 ## Development
 
