@@ -102,21 +102,30 @@ local function deepest(packages: { Package }, rel: string): Package?
 	return best
 end
 
+-- `dir`/`name`, without doubling the slash when `dir` is "/".
+local function join(dir: string, name: string): string
+	return if dir == "/" then "/" .. name else dir .. "/" .. name
+end
+
 -- Walks up from `cwd` to the nearest directory with `.qualflare/test-state.md`.
 -- The walk ends at the Git root (after reading its own test-state.md) and on
 -- reaching $HOME, whose test-state.md is never read: neither belongs to a project
--- the terminal is in.
+-- the terminal is in. A `.git` file (a submodule or linked worktree) does not end
+-- the walk, but the test-state.md found above it counts only when it lists that
+-- folder as a package.
 function M.find(cwd: string): Project?
 	local home = tern.getenv("HOME")
 	if home then
 		home = string.gsub(home, "(.)/+$", "%1")
 	end
+	cwd = string.gsub(cwd, "(.)/+$", "%1")
+	local boundary: string? = nil -- the nearest folder below `dir` with a `.git` file
 	local dir: string? = cwd
 	while dir do
 		if dir == home then
 			break
 		end
-		local state = dir .. "/.qualflare/test-state.md"
+		local state = join(dir, ".qualflare/test-state.md")
 		if tern.fs.exists(state) then
 			local ok, text = pcall(tern.fs.read, state, 256 * 1024)
 			if not ok then
@@ -126,13 +135,29 @@ function M.find(cwd: string): Project?
 			if #packages == 0 then
 				return nil
 			end
+			local base = if dir == "/" then 2 else #dir + 2
+			if boundary then
+				local sub = string.sub(boundary, base)
+				local listed = false
+				for _, p in packages do
+					if p.path == sub then
+						listed = true
+						break
+					end
+				end
+				if not listed then
+					return nil
+				end
+			end
 			-- The package whose path is the longest prefix of cwd.
-			local rel = if cwd == dir then "" else string.sub(cwd, #dir + 2)
+			local rel = if cwd == dir then "" else string.sub(cwd, base)
 			local best = deepest(packages, rel) or packages[1]
 			return { root = dir, package = best, packages = packages }
 		end
-		if dir == "/" or tern.fs.exists(dir .. "/.git") then
+		if dir == "/" or tern.fs.exists(join(dir, ".git/HEAD")) then
 			break
+		elseif tern.fs.exists(join(dir, ".git")) then
+			boundary = boundary or dir
 		end
 		dir = parent(dir)
 	end

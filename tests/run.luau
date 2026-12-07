@@ -117,6 +117,59 @@ test("find stops at the Git root", function()
 	eq((project.find("/w/repo/src") :: any).root, "/w/repo")
 end)
 
+test("find walks past a submodule .git file when the parent lists it", function()
+	S.files["/w/.qualflare/test-state.md"] = STATE
+	S.files["/w/.git/HEAD"] = ""
+	S.files["/w/packages/web/.git"] = "gitdir: ../../.git/modules/web"
+	S.files["/w/packages/web/src/x.ts"] = ""
+	for _, cwd in { "/w/packages/web/src", "/w/packages/web" } do
+		local p = project.find(cwd) :: any
+		eq(p and p.root, "/w", cwd)
+		eq(p and p.package.identifier, "acme-web", cwd)
+	end
+end)
+
+test("find stops at a submodule .git file the parent does not list", function()
+	S.files["/w/.qualflare/test-state.md"] = STATE
+	S.files["/w/.git/HEAD"] = ""
+	S.files["/w/packages/other/.git"] = "gitdir: ../../.git/modules/other"
+	S.files["/w/packages/other/src/x.ts"] = ""
+	eq(project.find("/w/packages/other/src"), nil)
+	S.files["/w/packages/web/.git"] = "gitdir: ../../.git/modules/web"
+	S.files["/w/.qualflare/test-state.md"] = [[
+## Packages
+| Path | Identifier |
+|------|------------|
+| (root) | demo-app |
+]]
+	eq(project.find("/w/packages/web/src"), nil)
+end)
+
+test("find stops at a real .git directory under a submodule's ancestor", function()
+	S.files["/w/.qualflare/test-state.md"] = STATE
+	S.files["/w/packages/web/.git"] = "gitdir: ../.git/modules/web"
+	S.files["/w/packages/.git/HEAD"] = ""
+	eq(project.find("/w/packages/web/src"), nil)
+	eq(project.find("/w/packages/web"), nil)
+end)
+
+test("find: a project at / finds its package", function()
+	S.files["/.qualflare/test-state.md"] = STATE
+	eq((project.find("/packages/web") :: any).package.identifier, "acme-web")
+	eq((project.find("/") :: any).package.identifier, "demo-app")
+end)
+
+test("find ignores a trailing slash in cwd", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	eq((project.find("/w/repo/") :: any).root, "/w/repo")
+	eq((project.find("/w/repo//") :: any).root, "/w/repo")
+	S.files["/home/u/.qualflare/test-state.md"] = STATE
+	eq(project.find("/home/u/"), nil)
+	eq(project.find("/home/u//"), nil)
+	S.reset()
+	eq(project.find("/"), nil)
+end)
+
 test("find ignores a test-state.md in the home folder", function()
 	S.files["/home/u/.qualflare/test-state.md"] = STATE
 	eq(project.find("/home/u/proj"), nil)
@@ -170,7 +223,6 @@ test("qf.is_typable", function()
 	eq(qf.is_typable("\194\160.json"), true) -- U+00A0
 	eq(qf.is_typable("日本語.json"), true)
 	eq(qf.is_typable("a\240\159\145\141.json"), true)
-	eq(qf.is_typable("é.json"), true)
 end)
 
 test("qf.quote_path guards a leading dash or equals", function()

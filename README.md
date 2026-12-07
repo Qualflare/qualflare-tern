@@ -6,7 +6,7 @@ A [Tern](https://docs.stencil.so/tern/) plugin for [Qualflare](https://qualflare
 tern plugin install github.com/Qualflare/qualflare-tern
 ```
 
-It needs the [Qualflare CLI](https://github.com/qualflare/qualflare-cli) (`brew install qualflare/tap/qf`), logged in with `qf login <identifier>`. The plugin never sees your token: every call goes through `qf`. A project is set up when it has `.qualflare/test-state.md`, which `/qf-init` writes from Claude Code, Codex, OpenCode or omp ([qualflare-ai](https://github.com/Qualflare/qualflare-ai)).
+It needs the [Qualflare CLI](https://github.com/qualflare/qualflare-cli) (`brew install qualflare/tap/qf`), logged in with `qf login <identifier>`. The plugin never sees your token: every call goes through `qf`. A project is set up when it has `.qualflare/test-state.md`, which `/qf-init` writes from Claude Code, Codex, OpenCode or omp ([qualflare-ai](https://github.com/Qualflare/qualflare-ai)). Tern looks for it in the terminal's folder and every folder above, up to the Git root or your home folder; a Git submodule that the parent project's file lists as a package counts as part of that project.
 
 Both halves are included: `host.luau` runs in Tern's session daemon, `window.luau` in each window.
 
