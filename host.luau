@@ -1,8 +1,8 @@
 --!strict
--- Host half: runs in the session daemon. Watches shell commands, draws the
--- `qf` lenses and the launches block.
+-- Host half: runs in the session daemon. Wires the upload offer, the `qf`
+-- lenses and the Qualflare blocks.
 
-local detect = require("./lib/detect")
+local blockutil = require("./lib/blockutil")
 local project = require("./lib/project")
 local qf = require("./lib/qf")
 local links = require("./lib/links")
@@ -10,283 +10,8 @@ local picker = require("./lib/picker")
 local tab = require("./lib/tab")
 local dashboard = require("./lib/dashboard")
 local views = require("./lib/views")
-
-local ui = tern.ui
-
-local MARKERS = tern.plugin.data .. "/markers"
-tern.fs.mkdir(MARKERS)
-
----------------------------------------------------------------------------
--- Upload after tests
----------------------------------------------------------------------------
-
-type Pending = { cwd: string, project: project.Project, marker: string }
-local pending: { [number]: Pending } = {}
-
-local function setting_on(key: string): boolean
-	return tern.kv.get(key) ~= false
-end
-
-tern.on("command_started", function(ev: { pane: number, line: string, cwd: string? }, _cx: EffectCx)
-	pending[ev.pane] = nil
-	if not setting_on("auto_prompt") or ev.cwd == nil then
-		return
-	end
-	if not detect.is_test_command(ev.line) then
-		return
-	end
-	local proj = project.find(ev.cwd :: string)
-	if proj == nil then
-		return
-	end
-	-- `tern.fs` has no mtime, so `find -newer` compares against this file.
-	local marker = `{MARKERS}/{ev.pane}`
-	tern.fs.write(marker, "")
-	pending[ev.pane] = { cwd = ev.cwd :: string, project = proj, marker = marker }
-end)
-
-local function pane_busy(pane: number): boolean
-	for _, p in tern.pane.list() do
-		if p.pane == pane then
-			return p.busy == true
-		end
-	end
-	return true -- gone
-end
-
-local function offer_upload(ev: { pane: number }, p: Pending, cx: EffectCx)
-	local extra = tern.kv.get("report_dirs")
-	local dirs = detect.report_dirs(p.project.root, p.project.package.path, if type(extra) == "table" then extra else nil)
-	if #dirs == 0 then
-		return
-	end
-	local argv = { "find" }
-	for _, d in dirs do
-		table.insert(argv, d)
-	end
-	for _, a in { "-type", "f", "-newer", p.marker, "(", "-name", "*.json", "-o", "-name", "*.jsonl", "-o", "-name", "*.xml", ")" } do
-		table.insert(argv, a)
-	end
-	tern.process.run(argv, { timeout_ms = 5000 }, function(res: ProcessResult)
-		local files = {}
-		for f in string.gmatch(res.stdout, "[^\n]+") do
-			table.insert(files, f)
-		end
-		if #files == 0 or pane_busy(ev.pane) then
-			return
-		end
-		local parts = { "qf", p.project.package.identifier, "collect" }
-		for _, t in detect.collect_targets(files, p.cwd) do
-			table.insert(parts, qf.quote(t))
-		end
-		local cmd = table.concat(parts, " ")
-		-- Left on the prompt, not run: the person presses Enter.
-		tern.pane.write(ev.pane, cmd)
-		pcall(function()
-			cx:toast("info", `{#files} new test report(s)`, "Press Enter to upload them to Qualflare")
-		end)
-	end)
-end
-
--- Set by the block section below: refreshes open panes on a project after
--- an upload to it.
-local on_upload: (identifier: string, took_ms: number) -> () = function(_identifier: string, _took_ms: number) end
-
--- `qf <id> collect …` finishing: remember the result for the status widget.
-local function record_upload(line: string, status: number, took_ms: number)
-	local words = detect.strip_wrappers(detect.words(line))
-	if #words < 3 or (string.match(words[1], "([^/]+)$")) ~= "qf" or words[3] ~= "collect" then
-		return
-	end
-	if table.find(words, "--dry-run") then
-		return
-	end
-	local label = qf.explain(status)
-	tern.kv.set("last_upload", {
-		identifier = words[2],
-		status = status,
-		label = label,
-		took_ms = took_ms,
-	})
-	pcall(tern.chrome.refresh)
-	if status == 0 then
-		on_upload(words[2], took_ms)
-	end
-end
-
-tern.on("command_finished", function(ev: { pane: number, line: string, status: number, took_ms: number }, cx: EffectCx)
-	record_upload(ev.line, ev.status, ev.took_ms)
-	local p = pending[ev.pane]
-	pending[ev.pane] = nil
-	if p and detect.finished_normally(ev.status) then
-		offer_upload(ev, p, cx)
-	end
-end)
-
-tern.on("pane_exited", function(ev: { pane: number })
-	pending[ev.pane] = nil
-end)
-
----------------------------------------------------------------------------
--- Status widget: the last upload
----------------------------------------------------------------------------
-
-pcall(tern.chrome.widget, "last-upload", {
-	name = "Qualflare upload",
-	description = "Result of the last qf collect",
-	icon = "list-checks",
-	render = function(_pane: StatusPaneInfo?): WidgetView?
-		local u = tern.kv.get("last_upload")
-		if type(u) ~= "table" then
-			return nil
-		end
-		local label, tone = qf.explain(u.status)
-		return {
-			text = `{u.identifier}: {label}`,
-			tone = if tone == "success" then "success" elseif tone == "warn" then "warning" else "error",
-			title = "Last qf collect. Click to open launches.",
-			command = "plugin.qualflare.launches",
-		}
-	end,
-})
-
----------------------------------------------------------------------------
--- Lens: qf <id> collect
----------------------------------------------------------------------------
-
-type CollectState = { identifier: string, lines: { string }, status: number? }
-
-tern.lens.define("collect", {
-	open = function(run: LensRun, _cx: EffectCx): CollectState
-		return { identifier = run.args[1] or "", lines = {}, status = nil }
-	end,
-	line = function(s: CollectState, l: LensLine)
-		if #s.lines < 500 then
-			table.insert(s.lines, l.text)
-		end
-	end,
-	finish = function(s: CollectState, status: number)
-		s.status = status
-	end,
-	view = function(s: CollectState): Node?
-		local notes: { Node } = {}
-		local files: string? = nil
-		local message: string? = nil
-		for _, line in s.lines do
-			local n = string.match(line, "^Processing (%d+) test result file")
-			if n then
-				files = n
-			elseif string.match(line, "^OK ") then
-				message = string.sub(line, 4)
-			elseif string.match(line, "^ERR ") or string.match(line, "^Error:") then
-				message = (string.gsub(line, "^ERR ", ""))
-			elseif string.match(line, "^ignored ") or string.match(line, "^skipped ") or string.match(line, "^merging ") then
-				table.insert(notes, ui.text({ ui.span(line, "muted") }))
-			elseif line ~= "" then
-				table.insert(notes, ui.text(line))
-			end
-		end
-		if s.status == nil then
-			return ui.progress(nil, if files then `Uploading {files} file(s) to Qualflare…` else "Uploading to Qualflare…")
-		end
-		local label, tone = qf.explain(s.status :: number)
-		local head = ui.row({
-			ui.badge(label, if tone == "warn" then "warning" elseif tone == "bad" then "error" else "success"),
-			ui.text({ ui.span(s.identifier, "mono") }),
-			if files then ui.text({ ui.span(`{files} file(s)`, "muted") }) else ui.text(""),
-		})
-		local body: { Node } = { head }
-		if message then
-			table.insert(body, ui.text(message))
-		end
-		-- A rejected QF_TOKEN isn't fixed by logging in: qf's own line says what to do.
-		local token_env = false
-		for _, line in s.lines do
-			if string.find(line, "QF_TOKEN", 1, true) then
-				token_env = true
-			end
-		end
-		if s.status == 3 and not token_env then
-			table.insert(body, ui.text({ ui.span("Run ", "muted"), ui.span(`qf login {s.identifier}`, "code"), ui.span(" in your terminal.", "muted") }))
-		end
-		for _, n in notes do
-			table.insert(body, n)
-		end
-		if s.status == 0 then
-			table.insert(body, ui.button("Open launches", { icon = "open", actions = { click = "open" } }))
-		end
-		return ui.col(body)
-	end,
-	event = function(s: CollectState, ev: UiEvent, cx: EffectCx)
-		if ev.ev == "action" and ev.act == "open" then
-			cx:open(views.project_url(s.identifier, "launches"))
-		end
-	end,
-})
-
----------------------------------------------------------------------------
--- Lens: qf <id> launches|clusters|defects list
----------------------------------------------------------------------------
-
-type ListState = { identifier: string, kind: string, lines: { string }, data: any?, done: boolean }
-
--- Row ids and button acts both name the item: "launch=12", "cluster=7",
--- "defect=3". Returns the dashboard URL for an open (button or double-click).
-local function item_url(identifier: string, ev: UiEvent): string?
-	local s = if ev.ev == "action" then ev.act elseif ev.ev == "activate" then ev.item else nil
-	if type(s) ~= "string" then
-		return nil
-	end
-	local kind, value = string.match(s, "^(%a+)=(.+)$")
-	if kind == "launch" then
-		return views.own(views.launch_url(identifier, value))
-	elseif kind == "cluster" then
-		return views.cluster_url(identifier, value)
-	elseif kind == "defect" then
-		return views.defect_url(identifier, value)
-	end
-	return nil
-end
-
-tern.lens.define("list", {
-	open = function(run: LensRun, _cx: EffectCx): ListState
-		return { identifier = run.args[1] or "", kind = run.args[2] or "", lines = {}, data = nil, done = false }
-	end,
-	line = function(s: ListState, l: LensLine)
-		table.insert(s.lines, l.text)
-	end,
-	finish = function(s: ListState, status: number)
-		s.done = true
-		if status == 0 then
-			local ok, data = pcall(tern.json.decode, table.concat(s.lines, "\n"))
-			if ok then
-				s.data = data
-			end
-		end
-		s.lines = {}
-	end,
-	view = function(s: ListState): Node?
-		if not s.done or s.data == nil then
-			return nil -- raw output until the JSON parses
-		end
-		local items = views.items(s.data)
-		if items == nil then
-			return nil
-		end
-		if s.kind == "launches" then
-			return views.launches_table(items)
-		elseif s.kind == "clusters" then
-			return views.clusters_table(items)
-		end
-		return views.defects_table(items)
-	end,
-	event = function(s: ListState, ev: UiEvent, cx: EffectCx)
-		local url = item_url(s.identifier, ev)
-		if url then
-			cx:open(url)
-		end
-	end,
-})
+local upload_offer = require("./lib/upload_offer")
+local lenses = require("./lib/lenses")
 
 ---------------------------------------------------------------------------
 -- Block: the Qualflare tab (kind `qualflare.launches`, args {identifier?, seq?})
@@ -320,17 +45,6 @@ type BlockState = {
 	upload: { base: any, since: number, retried: boolean }?,
 }
 
--- Whether the block's pane still exists (blocks have no close handler).
-local function running(pane: number): boolean
-	for _, p in tern.pane.list() do
-		if p.pane == pane then
-			return true
-		end
-	end
-	return false
-end
-
-local REFRESH_MS = 60000
 -- An upload's launch may not be listed at once; look again once after this.
 local UPLOAD_RETRY_MS = 5000
 local CLUSTERS_SHOWN = 3
@@ -491,7 +205,7 @@ local function pick_upload(s: BlockState, cx: BlockCx)
 	elseif not up.retried then
 		up.retried = true
 		tern.timer(UPLOAD_RETRY_MS, function()
-			if running(cx.pane) and s.upload == up then
+			if blockutil.alive(cx.pane) and s.upload == up then
 				refresh(s, cx)
 			end
 		end)
@@ -535,9 +249,9 @@ end
 -- Slack for clock differences between this machine and the server.
 local UPLOAD_SLACK_S = 30
 
-on_upload = function(identifier: string, took_ms: number)
+local function on_upload(identifier: string, took_ms: number)
 	for pane, b in live do
-		if not running(pane) then
+		if not blockutil.alive(pane) then
 			live[pane] = nil
 		elseif b.s.identifier == identifier then
 			b.s.upload = {
@@ -577,8 +291,8 @@ local function schedule(s: BlockState, cx: BlockCx)
 	if s.timer then
 		(s.timer :: TimerHandle):cancel()
 	end
-	s.timer = tern.timer(REFRESH_MS, function()
-		if not running(cx.pane) then
+	s.timer = tern.timer(blockutil.REFRESH_MS, function()
+		if not blockutil.alive(cx.pane) then
 			live[cx.pane] = nil
 			return -- the pane closed
 		end
@@ -854,8 +568,8 @@ local function dash_schedule(s: DashBlock, cx: BlockCx)
 	if s.timer then
 		(s.timer :: TimerHandle):cancel()
 	end
-	s.timer = tern.timer(REFRESH_MS, function()
-		if not running(cx.pane) then
+	s.timer = tern.timer(blockutil.REFRESH_MS, function()
+		if not blockutil.alive(cx.pane) then
 			return -- the pane closed
 		end
 		dash_refresh(s, cx)
@@ -996,3 +710,6 @@ tern.block.define("dashboard", {
 		return { identifier = s.identifier, days = s.days, data = s.data, refreshed = s.refreshed }
 	end,
 })
+
+upload_offer.install(on_upload)
+lenses.install()
