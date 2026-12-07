@@ -117,9 +117,11 @@ end
 -- Types `qf <identifier> collect <report files>` into a terminal of the
 -- project at `root`: the given pane when it is a terminal at its prompt, else
 -- one `terminal_in` finds. Only reports newer than the project's last test run
--- when there are any, else all of them. Typed, not run: the person checks it
--- and presses Enter.
-local function upload_into(cx: WindowCx, identifier: string, root: string, pane: number?, cwd: string?, near: number?)
+-- when there are any, else all of them. With `only` (an identifier), only that
+-- package's reports under it; without, one command per package that holds
+-- reports, a file in no package's folder counting for `identifier`. Typed,
+-- not run: the person checks it and presses Enter.
+local function upload_into(cx: WindowCx, identifier: string, root: string, pane: number?, cwd: string?, near: number?, only: string?)
 	local target: number?, target_cwd: string? = nil, nil
 	if pane ~= nil and cwd ~= nil then
 		local info = cx.session:pane(pane :: number)
@@ -137,16 +139,9 @@ local function upload_into(cx: WindowCx, identifier: string, root: string, pane:
 		return
 	end
 	local proj = project.find_cached(root)
-	local pkg_path = ""
-	if proj then
-		for _, pkg in (proj :: project.Project).packages do
-			if pkg.identifier == identifier then
-				pkg_path = pkg.path
-			end
-		end
-	end
-	local extra = tern.kv.get("report_dirs")
-	local dirs = detect.report_dirs(root, { pkg_path }, if type(extra) == "table" then extra else nil)
+	local kv_extra = tern.kv.get("report_dirs")
+	local extra: { string }? = if type(kv_extra) == "table" then kv_extra else nil
+	local dirs: { string } = if proj then reports.dirs(proj :: project.Project, extra, only) else detect.report_dirs(root, { "" }, extra)
 	if #dirs == 0 then
 		cx:toast("info", "No report folder yet", "Run your tests with a Qualflare reporter, or /qf-run.")
 		return
@@ -172,7 +167,10 @@ local function upload_into(cx: WindowCx, identifier: string, root: string, pane:
 			wcx:toast("info", "No reports found", `Looked in: {table.concat(looked, ", ")}`)
 			return
 		end
-		local cmd, typed, dropped = reports.command(identifier, files, target_cwd :: string)
+		local groups: { reports.Group } = if proj and only == nil
+			then reports.by_package(proj :: project.Project, files, identifier)
+			else { { identifier = only or identifier, files = files } }
+		local cmd, typed, dropped, n = reports.commands(groups, target_cwd :: string)
 		if cmd == nil then
 			wcx:toast("info", "No uploadable reports", reports.left_out(dropped))
 			return
@@ -181,13 +179,14 @@ local function upload_into(cx: WindowCx, identifier: string, root: string, pane:
 		if found then
 			wcx.layout:focus(target :: number) -- show where the command went
 		end
+		local suffix, left = reports.summary(n, dropped)
 		local sub = if older
 			then "No new reports since your last test run, so this includes older ones."
 			else "Check the list, then press Enter."
-		if dropped > 0 then
-			sub ..= " " .. reports.left_out(dropped)
+		if left then
+			sub ..= " " .. left
 		end
-		wcx:toast("info", `Typed an upload of {typed} report(s)`, sub)
+		wcx:toast("info", `Typed an upload of {typed} report(s){suffix}`, sub)
 	end
 	reports.find(dirs, marker, function(files: { string }, fresh_cx: WindowCx?, err: string?)
 		-- A search that failed isn't run a second time.
@@ -332,7 +331,8 @@ tern.route.link(function(link: LinkRequest, cx: WindowCx): RouteDecision?
 			return { handled = true }
 		end
 		if action == "upload" then
-			upload_into(cx, id :: string, root :: string, nil, nil, link.pane)
+			-- The tab's button names one package: only its reports.
+			upload_into(cx, id :: string, root :: string, nil, nil, link.pane, id :: string)
 		elseif action == "fix" then
 			fix_in(cx, root :: string)
 		end

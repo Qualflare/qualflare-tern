@@ -1427,6 +1427,49 @@ test("upload command: a package's own .qualflare/results is searched", function(
 	eq(S.writes[1].text, "qf acme-web collect .qualflare/results/junit/T1.xml")
 end)
 
+test("upload command: reports in two packages are typed one command per package", function()
+	real_find({ "/w/repo/qualflare-results/a.json", "/w/repo/packages/web/qualflare-results/b.json" })
+	upload_from()
+	eq(#S.writes, 1)
+	eq(S.writes[1].text, "qf acme-web collect packages/web/qualflare-results/b.json && qf demo-app collect qualflare-results/a.json")
+	eq(S.toasts[#S.toasts][2], "Typed an upload of 2 report(s) in 2 packages")
+	eq(S.toasts[#S.toasts][3], "Check the list, then press Enter.")
+end)
+
+test("upload command: a package's pane types the other package's reports under their own identifier", function()
+	real_find({ "/w/repo/qualflare-results/a.json" })
+	upload_from({ { pane = 3, kind = "terminal", cwd = "/w/repo/packages/web", title = "", at_prompt = true } })
+	eq(#S.writes, 1)
+	eq(S.writes[1].text, "qf demo-app collect /w/repo/qualflare-results/a.json")
+	eq(S.toasts[#S.toasts][2], "Typed an upload of 1 report(s)")
+end)
+
+test("upload command: a stray report counts for the pane's package", function()
+	S.kv.report_dirs = { "/elsewhere" }
+	real_find({ "/elsewhere/c.json", "/w/repo/packages/web/qualflare-results/b.json" })
+	upload_from({ { pane = 3, kind = "terminal", cwd = "/w/repo/packages/web", title = "", at_prompt = true } })
+	eq(#S.writes, 1)
+	eq(S.writes[1].text, "qf acme-web collect /elsewhere/c.json qualflare-results/b.json")
+	eq(S.toasts[#S.toasts][2], "Typed an upload of 2 report(s)")
+end)
+
+test("bridge upload: the tab's button uploads only its own package", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.panes = {
+		{ pane = 3, kind = "plugin", cwd = "", title = "", block = "qualflare.launches" },
+		{ pane = 4, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = true },
+	}
+	real_find({ "/w/repo/qualflare-results/a.json", "/w/repo/packages/web/qualflare-results/b.json" })
+	S.routes[1]({ url = "qualflare-tern:upload?id=acme-web&root=%2Fw%2Frepo", pane = 3, mods = {} }, S.window_cx(3))
+	eq(#S.writes, 1)
+	eq(S.writes[1].pane, 4)
+	eq(S.writes[1].text, "qf acme-web collect packages/web/qualflare-results/b.json")
+	local f = find_runs()
+	eq(#f, 1)
+	assert(table.find(f[1], "/w/repo/packages/web/qualflare-results"), "find skips web's folder: " .. table.concat(f[1], " "))
+	assert(not table.find(f[1], "/w/repo/qualflare-results"), "find searches the root's folder: " .. table.concat(f[1], " "))
+end)
+
 ---------------------------------------------------------------------------
 -- Final review fixes
 ---------------------------------------------------------------------------

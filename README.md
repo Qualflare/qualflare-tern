@@ -37,7 +37,7 @@ Clicking a website launch link (`https://app.qualflare.com/project/<slug>/launch
 | Command | What it does |
 |---|---|
 | *Qualflare: Show launches* | Opens the Qualflare pane beside the focused pane, for its project |
-| *Qualflare: Upload test results* | Types `qf <id> collect <report files>` (the reports newer than the project's last test run, or all of them when none are newer) into a terminal of the project that is at its prompt |
+| *Qualflare: Upload test results* | Types one `qf <id> collect <report files>` per package that holds reports (the reports newer than the project's last test run, or all of them when none are newer), joined by `&&`, into a terminal of the project that is at its prompt |
 | *Qualflare: Show dashboard* | Opens the Qualflare dashboard beside the focused pane, for its project |
 | *Qualflare: Open website* | Opens the project in the browser |
 | *Qualflare: Fix failing tests with omp* | Starts an omp agent on `/skill:qf-fix` (needs the Qualflare plugin in omp, installed with `omp plugin marketplace add Qualflare/qualflare-ai`, then `omp plugin install qualflare@qualflare`) |
