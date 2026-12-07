@@ -4,6 +4,7 @@
 -- and `qf projects` fails, the pane keeps the reason (`error`, `status`)
 -- so its view says why instead of showing the /qf-init state.
 
+local copy = require("./copy")
 local project = require("./project")
 local qf = require("./qf")
 
@@ -18,6 +19,9 @@ export type PickerState = {
 	cwd: string?,
 	error: string?,
 	status: number?,
+	-- why the list is empty when `qf projects` listed no project and the
+	-- pane has none: qf's own "No projects ..." line, else copy.SIGNED_OUT
+	signed_out: string?,
 }
 
 -- Loads the project list. On success it records `known_identifiers` (the
@@ -30,6 +34,7 @@ function M.load(s: PickerState, cx: BlockCx, on_first: (id: string) -> ())
 				s.error = r.err
 				s.status = r.status
 			end
+			s.signed_out = nil
 			cx:render()
 			return
 		end
@@ -46,6 +51,18 @@ function M.load(s: PickerState, cx: BlockCx, on_first: (id: string) -> ())
 			table.insert(list, 1, id)
 		end
 		s.projects = list
+		s.signed_out = nil
+		if id == nil and #list == 0 then
+			-- Only qf's own sentence is shown; any other line (a version
+			-- notice) is not.
+			s.signed_out = copy.SIGNED_OUT
+			for _, line in r.lines do
+				if string.sub(line, 1, 11) == "No projects" then
+					s.signed_out = line
+					break
+				end
+			end
+		end
 		if id == nil then
 			-- With no project, any error is an earlier load's: qf answered now.
 			s.error = nil

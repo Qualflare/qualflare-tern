@@ -20,6 +20,7 @@ type BlockState = {
 	page: number,
 	error: string?,
 	status: number?,
+	signed_out: string?,
 	loading: boolean,
 	selected: number?,
 	now: number,

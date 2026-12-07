@@ -1377,6 +1377,84 @@ test("review: qf projects' no-projects sentence isn't a project", function()
 	eq(#S.kv.known_identifiers, 0)
 end)
 
+test("launches pane: qf's own no-projects line is shown", function()
+	S.process["/bin/qf projects"] = { status = 0, stdout = "No projects configured. Run 'qf login <identifier>' to sign in.\n", stderr = "", timed_out = false }
+	local B = S.blocks.launches
+	local cx = S.block_cx(40, "/nowhere")
+	local s = B.init(cx, {}, nil)
+	local t = S.text(B.view(s, cx).main)
+	has(t, "No projects configured. Run 'qf login <identifier>' to sign in.")
+	has(t, "No Qualflare project here")
+	has(t, "Claude Code, Codex, OpenCode or omp")
+	no(t, "exit")
+end)
+
+test("launches pane: an empty answer shows the login hint", function()
+	S.process["/bin/qf projects"] = { status = 0, stdout = "", stderr = "", timed_out = false }
+	local B = S.blocks.launches
+	local cx = S.block_cx(40, "/nowhere")
+	local s = B.init(cx, {}, nil)
+	local t = S.text(B.view(s, cx).main)
+	has(t, copy.SIGNED_OUT)
+	has(t, "No Qualflare project here")
+	has(t, "Claude Code, Codex, OpenCode or omp")
+end)
+
+test("launches pane: a notice line before the sentence is not shown", function()
+	local B = S.blocks.launches
+	S.process["/bin/qf projects"] = { status = 0, stdout = "qf 1.2 is available\nNo projects configured. Run 'qf login <identifier>' to sign in.\n", stderr = "", timed_out = false }
+	local cx = S.block_cx(40, "/nowhere")
+	local s = B.init(cx, {}, nil)
+	local t = S.text(B.view(s, cx).main)
+	has(t, "No projects configured. Run 'qf login <identifier>' to sign in.")
+	no(t, "is available")
+
+	S.process["/bin/qf projects"] = { status = 0, stdout = "qf 1.2 is available\n", stderr = "", timed_out = false }
+	local cx2 = S.block_cx(41, "/nowhere")
+	local s2 = B.init(cx2, {}, nil)
+	local t2 = S.text(B.view(s2, cx2).main)
+	has(t2, copy.SIGNED_OUT)
+	no(t2, "is available")
+end)
+
+test("dashboard: qf's own no-projects line is shown", function()
+	S.process["/bin/qf projects"] = { status = 0, stdout = "No projects configured. Run 'qf login <identifier>' to sign in.\n", stderr = "", timed_out = false }
+	local B = S.blocks.dashboard
+	local cx = S.block_cx(40, "/nowhere")
+	local s = B.init(cx, {}, nil)
+	local t = S.text(B.view(s, cx).main)
+	has(t, "No projects configured. Run 'qf login <identifier>' to sign in.")
+	has(t, "No Qualflare project here")
+	has(t, "Claude Code, Codex, OpenCode or omp")
+	no(t, "exit")
+end)
+
+test("dashboard: an empty answer shows the login hint", function()
+	S.process["/bin/qf projects"] = { status = 0, stdout = "", stderr = "", timed_out = false }
+	local B = S.blocks.dashboard
+	local cx = S.block_cx(40, "/nowhere")
+	local s = B.init(cx, {}, nil)
+	local t = S.text(B.view(s, cx).main)
+	has(t, copy.SIGNED_OUT)
+	has(t, "No Qualflare project here")
+	has(t, "Claude Code, Codex, OpenCode or omp")
+end)
+
+test("launches pane: a listed project clears the hint", function()
+	S.process["/bin/qf projects"] = { status = 0, stdout = "", stderr = "", timed_out = false }
+	local B = S.blocks.launches
+	local cx = S.block_cx(40, "/nowhere")
+	local s = B.init(cx, {}, nil)
+	has(S.text(B.view(s, cx).main), copy.SIGNED_OUT)
+	S.process["/bin/qf projects"] = { status = 0, stdout = "demo-app\n", stderr = "", timed_out = false }
+	S.process["/bin/qf demo-app launches list"] = { status = 0, stdout = LAUNCHES, stderr = "", timed_out = false }
+	B.event(s, { ev = "action", act = "retry" }, cx)
+	eq(s.signed_out, nil)
+	local t = S.text(B.view(s, cx).main)
+	no(t, "No projects")
+	has(t, "8 of 120 failing")
+end)
+
 local function projects_fail()
 	S.process["/bin/qf projects"] = { status = 7, stdout = "", stderr = "Error: x", timed_out = false }
 end

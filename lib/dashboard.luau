@@ -20,6 +20,8 @@ export type DashState = {
 	data: any?,
 	error: string?,
 	status: number?,
+	-- why the project list is empty (picker.load)
+	signed_out: string?,
 	-- `qf` printed something other than JSON: a version without `overview`
 	outdated: boolean,
 	loading: boolean,
@@ -203,7 +205,7 @@ function M.view(s: DashState): BlockView
 		table.insert(parts, empty({
 			icon = "folder",
 			title = "No Qualflare project here",
-			text = copy.SET_UP_HINT,
+			text = copy.set_up_text(s.signed_out),
 		}))
 	elseif s.outdated then
 		table.insert(parts, empty({

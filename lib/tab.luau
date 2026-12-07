@@ -17,6 +17,8 @@ export type TabState = {
 	more: boolean,
 	error: string?,
 	status: number?,
+	-- why the project list is empty (picker.load)
+	signed_out: string?,
 	loading: boolean,
 	-- the selected launch's `seq`
 	selected: number?,
@@ -332,7 +334,7 @@ function M.view(s: TabState): BlockView
 		table.insert(parts, empty({
 			icon = "folder",
 			title = "No Qualflare project here",
-			text = copy.SET_UP_HINT,
+			text = copy.set_up_text(s.signed_out),
 		}))
 	elseif s.error ~= nil and (id == nil or launches == nil or #(launches :: { any }) == 0) then
 		-- With no project, the error is the project list's (`qf projects`).
