@@ -30,6 +30,20 @@ function M.app(): string
 	return configured_app() or DEFAULT_APP
 end
 
+-- `url` as `scheme://host[:port]/path`: drops any `user:password@` (up to the
+-- authority's last `@`), query and fragment, so a token in QF_API_URL is
+-- never shown.
+function M.redact_url(url: string): string
+	local s, r = string.match(url, "^(%a[%w+.%-]*://)(.*)$")
+	local scheme: string, rest: string = s or "", r or url
+	local cut = string.find(rest, "[/?#]")
+	local authority = if cut then string.sub(rest, 1, cut - 1) else rest
+	local tail = if cut then string.sub(rest, cut) else ""
+	authority = string.match(authority, "^.*@(.*)$") or authority
+	tail = string.match(tail, "^[^?#]*") or ""
+	return scheme .. authority .. tail
+end
+
 -- Whether this VM already said that QF_API_URL and the website differ (host
 -- and window are separate VMs, so each says it at most once).
 local warned = false
@@ -44,10 +58,11 @@ local warned = false
 local function open(cx: any, url: string)
 	local api = tern.getenv("QF_API_URL")
 	if not warned and api ~= nil and api ~= "" and configured_app() == nil then
-		local trimmed = string.gsub(api, "/+$", "")
+		local shown = M.redact_url(api)
+		local trimmed = string.gsub(shown, "/+$", "")
 		if trimmed ~= DEFAULT_API then
 			warned = pcall(function()
-				cx:toast("info", `QF_API_URL points at {api}, but the website opens on {M.app()}`, "Set app_url in the plugin settings if that is wrong.")
+				cx:toast("info", `QF_API_URL points at {shown}, but the website opens on {M.app()}`, "Set app_url in the plugin settings if that is wrong.")
 			end)
 		end
 	end

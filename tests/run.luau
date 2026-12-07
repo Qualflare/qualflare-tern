@@ -161,6 +161,16 @@ test("qf.is_typable", function()
 	eq(qf.is_typable("a\nb"), false)
 	eq(qf.is_typable("a\27b"), false)
 	eq(qf.is_typable("a\127b"), false)
+	eq(qf.is_typable("a\155b"), false) -- raw 0x9b
+	eq(qf.is_typable("a\194\155b"), false) -- U+009B
+	eq(qf.is_typable("\194\128"), false) -- U+0080
+	eq(qf.is_typable("\194\159"), false) -- U+009F
+	eq(qf.is_typable("a\226\130"), false) -- truncated
+	eq(qf.is_typable("a\255b"), false)
+	eq(qf.is_typable("\194\160.json"), true) -- U+00A0
+	eq(qf.is_typable("日本語.json"), true)
+	eq(qf.is_typable("a\240\159\145\141.json"), true)
+	eq(qf.is_typable("é.json"), true)
 end)
 
 test("qf.quote_path guards a leading dash or equals", function()
@@ -795,6 +805,13 @@ test("reports.find says why a list is missing and keeps only whole names", funct
 	eq(why, nil)
 end)
 
+test("reports.command counts a C1 or invalid-UTF-8 name as left out", function()
+	local cmd, typed, dropped = reports.command("demo-app", { "/w/a\155b.json", "/w/ok.json" }, nil)
+	eq(cmd, "qf demo-app collect /w/ok.json")
+	eq(typed, 1)
+	eq(dropped, 1)
+end)
+
 test("command_started records the marker per project root", function()
 	S.files["/w/repo/.qualflare/test-state.md"] = STATE
 	S.fire("command_started", { pane = 4, line = "npm test", cwd = "/w/repo/src" })
@@ -986,7 +1003,9 @@ local function fake_call(): any
 	function call:reply(data: any)
 		self.replied = data
 	end
-	function call:wait(_ms: number) end
+	function call:wait(ms: number)
+		self.waited = ms
+	end
 	return call
 end
 
@@ -1018,6 +1037,17 @@ test("carly launches export runs qf for a valid id", function()
 	eq(#S.runs, 1)
 	eq(table.concat(S.runs[1], " "), "/bin/qf web launches list")
 	eq(#S.runs[1], 4)
+end)
+
+test("carly launches and clusters exports wait 35000", function()
+	S.process["/bin/qf web launches list"] = { status = 0, stdout = LAUNCHES, stderr = "", timed_out = false }
+	S.process["/bin/qf web clusters list"] = { status = 0, stdout = "[]", stderr = "", timed_out = false }
+	local call = fake_call()
+	S.exports.launches.fn("web", S.window_cx(nil), call)
+	eq(call.waited, 35000, "launches")
+	local call2 = fake_call()
+	S.exports.clusters.fn("web", S.window_cx(nil), call2)
+	eq(call2.waited, 35000, "clusters")
 end)
 
 test("carly export falls back to the focused project when no id is given", function()
@@ -2712,6 +2742,15 @@ test("views.open works for a window context", function()
 	eq(#S.toasts, 0)
 end)
 
+test("views.redact_url drops userinfo, query and fragment", function()
+	eq(views.redact_url("https://api.stage.example.com"), "https://api.stage.example.com")
+	eq(views.redact_url("https://u:p@api.stage.example.com:8443/v1?k=1#x"), "https://api.stage.example.com:8443/v1")
+	eq(views.redact_url("https://u:p@ss@host/x"), "https://host/x") -- last @ of the authority wins
+	eq(views.redact_url("https://:tok@host"), "https://host")
+	eq(views.redact_url("user:pw@host:80/a"), "host:80/a") -- no scheme
+	eq(views.redact_url("https://api.qualflare.com/"), "https://api.qualflare.com/")
+end)
+
 -- The warning flag lives in the views module for the whole run, and these
 -- three tests must keep this order: the two quiet tests come before `warns
 -- once`, whose toast proves neither of them used the flag up. Any test that
@@ -2740,11 +2779,14 @@ test("views.open stays quiet when app_url is set or the endpoint is the default"
 	S.env.QF_API_URL = "https://api.qualflare.com/"
 	views.open(S.effect_cx(), views.overview_url("demo-app"))
 	eq(#S.toasts, 0, "the default endpoint")
-	eq(#S.opened, 2)
+	S.env.QF_API_URL = "https://u:p@api.qualflare.com"
+	views.open(S.effect_cx(), views.overview_url("demo-app"))
+	eq(#S.toasts, 0, "userinfo only")
+	eq(#S.opened, 3)
 end)
 
 test("views.open warns once when QF_API_URL is not production", function()
-	S.env.QF_API_URL = "https://api.stage.example.com"
+	S.env.QF_API_URL = "https://u:secret@api.stage.example.com"
 	-- An app_url with no scheme is ignored (the website stays production), so
 	-- it must not silence the warning.
 	S.kv.app_url = "stage.example.com"
@@ -2753,6 +2795,7 @@ test("views.open warns once when QF_API_URL is not production", function()
 	eq(S.toasts[1][1], "info")
 	eq(S.toasts[1][2], "QF_API_URL points at https://api.stage.example.com, but the website opens on https://app.qualflare.com")
 	eq(S.toasts[1][3], "Set app_url in the plugin settings if that is wrong.")
+	assert(not string.find(S.toasts[1][2] .. S.toasts[1][3], "secret", 1, true))
 	S.kv.app_url = nil
 	views.open(S.effect_cx(), "https://app.qualflare.com/project/web")
 	eq(#S.toasts, 1, "warns once")

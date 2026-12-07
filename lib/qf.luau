@@ -210,10 +210,12 @@ function M.quote(s: string): string
 	return "'" .. string.gsub(s, "'", "'\\''") .. "'"
 end
 
--- False when `s` has a control byte (below 0x20, or 0x7f): typed into a pane,
--- a newline would run the command and an escape would drive the terminal.
+-- False when `s` has a control byte (below 0x20, or 0x7f), a C1 control
+-- (U+0080 to U+009F) or bytes that aren't valid UTF-8: typed into a pane, a
+-- newline would run the command, and an escape or a stray 0x9b (CSI) would
+-- drive the terminal.
 function M.is_typable(s: string): boolean
-	return string.find(s, "[\0-\31\127]") == nil
+	return string.find(s, "[\0-\31\127]") == nil and utf8.len(s) ~= nil and string.find(s, "\194[\128-\159]") == nil
 end
 
 -- Quotes a file argument; a leading `-` or `=` gets `./` so qf can't read it

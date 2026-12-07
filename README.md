@@ -12,7 +12,7 @@ Both halves are included: `host.luau` runs in Tern's session daemon, `window.lua
 
 ## What it does
 
-**Upload prompt after tests.** When a test command finishes in a Qualflare project and has written new reports to `qualflare-results/` or `.qualflare/results/`, at the project's root or in one of its packages, Tern types `qf <identifier> collect <reports>` at your prompt, with the identifier of the package that holds them. Press Enter to upload, or clear it. Nothing runs on its own. After a `cd` in the command (`cd packages/web && npm test`) the paths are typed in full. New reports in more than one package (`pnpm -r test`) are not typed; a toast names the packages. A test run that writes no report file (a plain `go test ./...`) doesn't trigger it; use a Qualflare reporter, `--junitxml`, or Playwright's JSON reporter.
+**Upload prompt after tests.** When a test command finishes in a Qualflare project and has written new reports to `qualflare-results/` or `.qualflare/results/`, at the project's root or in one of its packages, Tern types `qf <identifier> collect <reports>` at your prompt, with the identifier of the package that holds them. Press Enter to upload, or clear it. Nothing runs on its own. After a `cd` in the command (`cd packages/web && npm test`) the paths are typed in full. New reports in more than one package (`pnpm -r test`) are not typed; a toast names the packages. A test run that writes no report file (a plain `go test ./...`) doesn't trigger it; use a Qualflare reporter, `--junitxml`, or Playwright's JSON reporter. File names with control characters or bytes that aren't valid UTF-8 are left out.
 
 **Native `qf` output.**
 - `qf <id> collect …` shows a result card: uploaded, not logged in, plan limit, retry. It also shows skipped attachments and an *Open launches* button.
@@ -46,7 +46,7 @@ Clicking a website launch link (`https://app.qualflare.com/project/<slug>/launch
 
 **Status widget.** *Qualflare upload* shows the last `qf collect` result. Add it from the palette with *Edit widgets…*.
 
-**Carly.** Carly can call `plugins.qualflare.launches()`, `clusters()` and `project()`, and knows which Qualflare project the focused pane is in. Ask it "what failed in the last launch?".
+**Carly.** Carly can call `plugins.qualflare.launches()`, `clusters()` and `project()`, and knows which Qualflare project the focused pane is in. Ask it "what failed in the last launch?". Each export waits up to 35 seconds for qf.
 
 ## Settings
 
@@ -54,7 +54,7 @@ Settings live in the plugin's `kv.json` (`<state>/plugin-data/qualflare/`):
 
 | Key | Default | Meaning |
 |---|---|---|
-| `app_url` | `https://app.qualflare.com` | The website the plugin opens, when you use another Qualflare (`https://stage.example.com`). While it is unset or not an http(s) URL and `QF_API_URL` points elsewhere, the first website open says so |
+| `app_url` | `https://app.qualflare.com` | The website the plugin opens, when you use another Qualflare (`https://stage.example.com`). While it is unset or not an http(s) URL and `QF_API_URL` points elsewhere, the first website open says so (the endpoint is shown without any `user:password@`) |
 | `auto_prompt` | `true` | The upload prompt after test runs |
 | `qf_path` | searched (see below) | The `qf` executable |
 | `report_dirs` | `[]` | More report folders to watch, relative to each package |

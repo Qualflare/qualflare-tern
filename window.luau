@@ -398,7 +398,7 @@ local function read_export(name: string, sub: string, doc: string)
 				call:fail(r.err or "qf failed")
 			end
 		end)
-		return call:wait(25000)
+		return call:wait(35000)
 	end)
 end
 
