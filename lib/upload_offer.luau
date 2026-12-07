@@ -7,6 +7,7 @@ local blockutil = require("./blockutil")
 local detect = require("./detect")
 local project = require("./project")
 local qf = require("./qf")
+local reports = require("./reports")
 
 local M = {}
 
@@ -24,10 +25,7 @@ end
 
 local function command_started(ev: { pane: number, line: string, cwd: string? }, _cx: EffectCx)
 	pending[ev.pane] = nil
-	if not setting_on("auto_prompt") or ev.cwd == nil then
-		return
-	end
-	if not detect.is_test_command(ev.line) then
+	if ev.cwd == nil or not detect.is_test_command(ev.line) then
 		return
 	end
 	local proj = project.find(ev.cwd :: string)
@@ -37,7 +35,15 @@ local function command_started(ev: { pane: number, line: string, cwd: string? },
 	-- `tern.fs` has no mtime, so `find -newer` compares against this file.
 	local marker = `{MARKERS}/{ev.pane}`
 	tern.fs.write(marker, "")
-	pending[ev.pane] = { cwd = ev.cwd :: string, project = proj, marker = marker }
+	-- The newest run per project, kept whether or not the prompt is on: the
+	-- palette's Upload command types only reports newer than it.
+	local runs = tern.kv.get("last_runs")
+	local last_runs: { [string]: string } = if type(runs) == "table" then runs else {}
+	last_runs[proj.root] = marker
+	tern.kv.set("last_runs", last_runs)
+	if setting_on("auto_prompt") then
+		pending[ev.pane] = { cwd = ev.cwd :: string, project = proj, marker = marker }
+	end
 end
 
 local function offer_upload(ev: { pane: number }, p: Pending, cx: EffectCx)
@@ -46,49 +52,21 @@ local function offer_upload(ev: { pane: number }, p: Pending, cx: EffectCx)
 	if #dirs == 0 then
 		return
 	end
-	local argv = { "find" }
-	for _, d in dirs do
-		table.insert(argv, d)
-	end
-	for _, a in { "-type", "f", "-newer", p.marker, "(", "-name", "*.json", "-o", "-name", "*.jsonl", "-o", "-name", "*.xml", ")", "-print0" } do
-		table.insert(argv, a)
-	end
-	tern.process.run(argv, { timeout_ms = 5000 }, function(res: ProcessResult)
-		-- NUL-separated, so a newline in a file name can't split it in two.
-		local files = {}
-		for f in string.gmatch(res.stdout, "[^%z]+") do
-			table.insert(files, f)
-		end
+	reports.find(dirs, p.marker, function(files: { string }, _fresh: WindowCx?)
 		if #files == 0 or blockutil.busy(ev.pane) then
 			return
 		end
-		local targets = detect.collect_targets(files, p.cwd)
-		-- The names `collect_targets` refused, counted once each.
-		local unusual: { [string]: boolean } = {}
-		local dropped = 0
-		for _, f in files do
-			local r = detect.relative(f, p.cwd)
-			if not unusual[r] and not qf.is_typable(r) then
-				unusual[r] = true
-				dropped += 1
-			end
-		end
-		local left_out = `{dropped} file(s) with unusual names were left out.`
-		if #targets == 0 then
+		local cmd, typed, dropped = reports.command(p.project.package.identifier, files, p.cwd)
+		if cmd == nil then
 			pcall(function()
-				cx:toast("info", "No uploadable reports", left_out)
+				cx:toast("info", "No uploadable reports", reports.left_out(dropped))
 			end)
 			return
 		end
-		local parts = { "qf", p.project.package.identifier, "collect" }
-		for _, t in targets do
-			table.insert(parts, qf.quote_path(t))
-		end
-		local cmd = table.concat(parts, " ")
 		-- Left on the prompt, not run: the person presses Enter.
-		tern.pane.write(ev.pane, cmd)
+		tern.pane.write(ev.pane, cmd :: string)
 		pcall(function()
-			cx:toast("info", `{#targets} new test report(s)`, if dropped > 0 then left_out else "Press Enter to upload them to Qualflare")
+			cx:toast("info", `{typed} new test report(s)`, if dropped > 0 then reports.left_out(dropped) else "Press Enter to upload them to Qualflare")
 		end)
 	end)
 end

@@ -695,6 +695,19 @@ test("upload offer: a file name with a newline is not split and is left out", fu
 	eq(S.toasts[1][3], "1 file(s) with unusual names were left out.")
 end)
 
+test("command_started records the marker per project root", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.fire("command_started", { pane = 4, line = "npm test", cwd = "/w/repo/src" })
+	eq(type(S.kv.last_runs), "table", "last_runs recorded")
+	eq(S.kv.last_runs["/w/repo"], "/data/markers/4")
+	eq(S.files["/data/markers/4"], "", "the marker file is written")
+	S.fire("command_started", { pane = 6, line = "npm test", cwd = "/w/repo" })
+	eq(S.kv.last_runs["/w/repo"], "/data/markers/6", "the newest run wins")
+	S.kv.auto_prompt = false
+	S.fire("command_started", { pane = 7, line = "npm test", cwd = "/w/repo" })
+	eq(S.kv.last_runs["/w/repo"], "/data/markers/7", "recorded with the upload prompt off too")
+end)
+
 ---------------------------------------------------------------------------
 -- window.luau
 ---------------------------------------------------------------------------
@@ -841,9 +854,12 @@ test("bridge fix starts omp at the project root; upload types into a terminal", 
 		{ pane = 5, kind = "terminal", cwd = "/elsewhere", title = "", at_prompt = true },
 		{ pane = 4, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = true },
 	}
+	S.process["find /w/repo/qualflare-results"] = function(_argv)
+		return { status = 0, stdout = "/w/repo/qualflare-results/a.json\0", stderr = "", timed_out = false }
+	end
 	S.routes[1]({ url = "qualflare-tern:upload?id=demo-app&root=%2Fw%2Frepo", pane = 3, mods = {} }, cx)
 	eq(S.writes[#S.writes].pane, 4)
-	has(S.writes[#S.writes].text, "qf demo-app collect qualflare-results")
+	eq(S.writes[#S.writes].text, "qf demo-app collect qualflare-results/a.json")
 end)
 
 test("bridge upload with no terminal in the project says where to open one", function()
@@ -853,6 +869,131 @@ test("bridge upload with no terminal in the project says where to open one", fun
 	S.routes[1]({ url = "qualflare-tern:upload?id=demo-app&root=%2Fw%2Frepo", pane = 3, mods = {} }, S.window_cx(3))
 	eq(#S.writes, 0)
 	has(S.toasts[#S.toasts][2], "Open a terminal in /w/repo")
+end)
+
+-- The palette's Upload command, run with pane 3 focused; every `find`
+-- answers `answer(argv)` on stdout. By default pane 3 is an idle terminal at
+-- the root of demo-app.
+local function upload_from(answer: (argv: { string }) -> string, panes: { any }?)
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.panes = panes or { { pane = 3, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = true } }
+	S.process["find"] = function(argv)
+		return { status = 0, stdout = answer(argv), stderr = "", timed_out = false }
+	end
+	S.commands.upload.run(S.window_cx(3))
+end
+
+-- The argv of every `find` that ran.
+local function find_runs(): { { string } }
+	local out = {}
+	for _, argv in S.runs do
+		if argv[1] == "find" then
+			table.insert(out, argv)
+		end
+	end
+	return out
+end
+
+test("upload command: reports from every report folder are typed", function()
+	S.files["/w/repo/.qualflare/results/a.xml"] = ""
+	S.files["/w/repo/qualflare-results/b.json"] = ""
+	upload_from(function(_argv)
+		return "/w/repo/qualflare-results/b.json\0/w/repo/.qualflare/results/a.xml\0"
+	end)
+	local f = find_runs()
+	eq(#f, 1)
+	assert(table.find(f[1], "/w/repo/.qualflare/results"), "find skips .qualflare/results: " .. table.concat(f[1], " "))
+	assert(table.find(f[1], "/w/repo/qualflare-results"), "find skips qualflare-results: " .. table.concat(f[1], " "))
+	eq(#S.writes, 1)
+	eq(S.writes[1].pane, 3)
+	eq(S.writes[1].text, "qf demo-app collect .qualflare/results/a.xml qualflare-results/b.json")
+	eq(S.toasts[#S.toasts][2], "Typed an upload of 2 report(s)")
+	eq(S.toasts[#S.toasts][3], "Check the list, then press Enter.")
+end)
+
+test("upload command: uses the marker of the last test run", function()
+	S.files["/w/repo/qualflare-results/b.json"] = ""
+	S.kv.last_runs = { ["/w/repo"] = "/data/markers/5" }
+	S.files["/data/markers/5"] = ""
+	upload_from(function(_argv)
+		return "/w/repo/qualflare-results/b.json\0"
+	end)
+	local f = find_runs()
+	eq(#f, 1)
+	local i = table.find(f[1], "-newer")
+	assert(i, "find without -newer: " .. table.concat(f[1], " "))
+	eq(f[1][(i :: number) + 1], "/data/markers/5")
+	eq(S.writes[1].text, "qf demo-app collect qualflare-results/b.json")
+	eq(S.toasts[#S.toasts][3], "Check the list, then press Enter.")
+end)
+
+test("upload command: with no new reports it falls back to all and says so", function()
+	S.files["/w/repo/qualflare-results/old.json"] = ""
+	S.kv.last_runs = { ["/w/repo"] = "/data/markers/5" }
+	S.files["/data/markers/5"] = ""
+	upload_from(function(argv)
+		return if table.find(argv, "-newer") then "" else "/w/repo/qualflare-results/old.json\0"
+	end)
+	eq(#find_runs(), 2)
+	eq(#S.writes, 1)
+	eq(S.writes[1].text, "qf demo-app collect qualflare-results/old.json")
+	eq(S.toasts[#S.toasts][2], "Typed an upload of 1 report(s)")
+	eq(S.toasts[#S.toasts][3], "No new reports since your last test run, so this includes older ones.")
+end)
+
+test("upload command: no reports at all", function()
+	S.files["/w/repo/.qualflare/results/.keep"] = ""
+	S.files["/w/repo/qualflare-results/.keep"] = ""
+	upload_from(function(_argv)
+		return ""
+	end)
+	eq(#S.writes, 0)
+	eq(S.toasts[#S.toasts][2], "No reports found")
+	eq(S.toasts[#S.toasts][3], "Looked in: .qualflare/results, qualflare-results")
+end)
+
+test("upload command: unusual names are left out and counted", function()
+	S.files["/w/repo/qualflare-results/a.json"] = ""
+	upload_from(function(_argv)
+		return "/w/repo/qualflare-results/a.json\0/w/repo/qualflare-results/b\nc.json\0"
+	end)
+	eq(S.writes[1].text, "qf demo-app collect qualflare-results/a.json")
+	eq(S.toasts[#S.toasts][2], "Typed an upload of 1 report(s)")
+	eq(S.toasts[#S.toasts][3], "Check the list, then press Enter. 1 file(s) with unusual names were left out.")
+	S.writes, S.toasts = {}, {}
+	upload_from(function(_argv)
+		return "/w/repo/qualflare-results/b\nc.json\0"
+	end)
+	eq(#S.writes, 0)
+	eq(S.toasts[#S.toasts][2], "No uploadable reports")
+	eq(S.toasts[#S.toasts][3], "1 file(s) with unusual names were left out.")
+end)
+
+test("upload command: a busy focused pane is not typed into", function()
+	S.files["/w/repo/qualflare-results/b.json"] = ""
+	upload_from(function(_argv)
+		return "/w/repo/qualflare-results/b.json\0"
+	end, {
+		{ pane = 3, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = false },
+		{ pane = 4, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = true },
+	})
+	eq(#S.writes, 1)
+	eq(S.writes[1].pane, 4)
+	eq(S.writes[1].text, "qf demo-app collect qualflare-results/b.json")
+	eq(S.focused_panes[#S.focused_panes], 4)
+end)
+
+test("upload command: a parked or non-terminal focused pane is skipped", function()
+	S.files["/w/repo/qualflare-results/b.json"] = ""
+	local function answer(_argv: { string }): string
+		return "/w/repo/qualflare-results/b.json\0"
+	end
+	upload_from(answer, { { pane = 3, kind = "plugin", cwd = "/w/repo", title = "", block = "qualflare.launches" } })
+	eq(#S.writes, 0)
+	eq(S.toasts[#S.toasts][2], "Open a terminal in /w/repo at its prompt to upload")
+	upload_from(answer, { { pane = 3, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = true, parked = true } })
+	eq(#S.writes, 0)
+	eq(S.toasts[#S.toasts][2], "Open a terminal in /w/repo at its prompt to upload")
 end)
 
 ---------------------------------------------------------------------------
@@ -1003,8 +1144,12 @@ test("review: upload skips parked panes and prefers the tab's own tab, then focu
 		{ pane = 7, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = true, tab = 2 },
 		{ pane = 8, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = true, tab = 1 },
 	}
+	S.process["find /w/repo/qualflare-results"] = function(_argv)
+		return { status = 0, stdout = "/w/repo/qualflare-results/a.json\0", stderr = "", timed_out = false }
+	end
 	S.routes[1]({ url = "qualflare-tern:upload?id=demo-app&root=%2Fw%2Frepo", pane = 3, mods = {} }, S.window_cx(3))
 	eq(S.writes[#S.writes].pane, 8)
+	eq(S.writes[#S.writes].text, "qf demo-app collect qualflare-results/a.json")
 	eq(S.focused_panes[#S.focused_panes], 8)
 end)
 

@@ -5,6 +5,7 @@ local detect = require("./lib/detect")
 local links = require("./lib/links")
 local project = require("./lib/project")
 local qf = require("./lib/qf")
+local reports = require("./lib/reports")
 local views = require("./lib/views")
 
 -- The project of the focused pane, if it has one.
@@ -112,18 +113,26 @@ local function terminal_in(cx: WindowCx, root: string, near: number?): (number?,
 	return nil, nil
 end
 
--- Types `qf <identifier> collect <report folder>` into a terminal of the
--- project at `root` (the given pane, else one `terminal_in` finds). Typed,
--- not run: the person checks it and presses Enter.
+-- Types `qf <identifier> collect <report files>` into a terminal of the
+-- project at `root`: the given pane when it is a terminal at its prompt, else
+-- one `terminal_in` finds. Only reports newer than the project's last test run
+-- when there are any, else all of them. Typed, not run: the person checks it
+-- and presses Enter.
 local function upload_into(cx: WindowCx, identifier: string, root: string, pane: number?, cwd: string?, near: number?)
-	local target, target_cwd = pane, cwd
+	local target: number?, target_cwd: string? = nil, nil
+	if pane ~= nil and cwd ~= nil then
+		local info = cx.session:pane(pane :: number)
+		if info and info.kind == "terminal" and info.at_prompt == true and info.parked ~= true then
+			target, target_cwd = pane, cwd
+		end
+	end
 	local found = false
-	if target == nil or target_cwd == nil then
+	if target == nil then
 		target, target_cwd = terminal_in(cx, root, near)
 		found = true
 	end
 	if target == nil or target_cwd == nil then
-		cx:toast("info", `Open a terminal in {root} to upload`, nil)
+		cx:toast("info", `Open a terminal in {root} at its prompt to upload`, nil)
 		return
 	end
 	local proj = project.find_cached(root)
@@ -141,11 +150,48 @@ local function upload_into(cx: WindowCx, identifier: string, root: string, pane:
 		cx:toast("info", "No report folder yet", "Run your tests with a Qualflare reporter, or /qf-run.")
 		return
 	end
-	local rel = detect.relative(dirs[1], target_cwd :: string)
-	cx:run(target :: number, `qf {qf.quote(identifier)} collect {qf.quote(rel)}`)
-	if found then
-		cx.layout:focus(target :: number) -- show where the command went
+	local runs = tern.kv.get("last_runs")
+	local marker = if type(runs) == "table" then runs[root] else nil
+	if type(marker) ~= "string" or not tern.fs.exists(marker) then
+		marker = nil
 	end
+	-- `older`: the files aren't limited to the last test run's.
+	local function type_upload(files: { string }, fresh_cx: WindowCx?, older: boolean)
+		local wcx = fresh_cx or cx
+		if #files == 0 then
+			local looked = {}
+			for _, d in dirs do
+				table.insert(looked, detect.relative(d, root))
+			end
+			wcx:toast("info", "No reports found", `Looked in: {table.concat(looked, ", ")}`)
+			return
+		end
+		local cmd, typed, dropped = reports.command(identifier, files, target_cwd :: string)
+		if cmd == nil then
+			wcx:toast("info", "No uploadable reports", reports.left_out(dropped))
+			return
+		end
+		wcx:run(target :: number, cmd :: string)
+		if found then
+			wcx.layout:focus(target :: number) -- show where the command went
+		end
+		local sub = if older
+			then "No new reports since your last test run, so this includes older ones."
+			else "Check the list, then press Enter."
+		if dropped > 0 then
+			sub ..= " " .. reports.left_out(dropped)
+		end
+		wcx:toast("info", `Typed an upload of {typed} report(s)`, sub)
+	end
+	reports.find(dirs, marker, function(files: { string }, fresh_cx: WindowCx?)
+		if #files == 0 and marker ~= nil then
+			reports.find(dirs, nil, function(all: { string }, all_cx: WindowCx?)
+				type_upload(all, all_cx, true)
+			end)
+			return
+		end
+		type_upload(files, fresh_cx, false)
+	end)
 end
 
 local function fix_in(cx: WindowCx, root: string)
