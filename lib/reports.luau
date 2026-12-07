@@ -10,8 +10,11 @@ local M = {}
 
 -- The report files under `dirs`, each once; only those changed after
 -- `marker` (a file) when it is given. `cx` is the window context the process
--- callback hands over (nil in the host).
-function M.find(dirs: { string }, marker: string?, cb: (files: { string }, cx: WindowCx?) -> ())
+-- callback hands over (nil in the host). `err` is set, with no files, when
+-- `find` was stopped (its timeout or a signal), since its list may then be
+-- partial, or when its answer has no NUL at all, as when the separators got
+-- lost on the way.
+function M.find(dirs: { string }, marker: string?, cb: (files: { string }, cx: WindowCx?, err: string?) -> ())
 	local argv = { "find" }
 	for _, d in dirs do
 		table.insert(argv, d)
@@ -27,16 +30,28 @@ function M.find(dirs: { string }, marker: string?, cb: (files: { string }, cx: W
 		table.insert(argv, a)
 	end
 	tern.process.run(argv, { timeout_ms = 5000 }, function(res: ProcessResult, cx: WindowCx?)
+		if res.timed_out then
+			cb({}, cx, "Searching for reports took too long")
+			return
+		elseif res.status < 0 then
+			cb({}, cx, "Searching for reports stopped early")
+			return
+		elseif res.stdout ~= "" and string.find(res.stdout, "\0", 1, true) == nil then
+			cb({}, cx, "Couldn't read the list of reports")
+			return
+		end
 		-- NUL-separated, so a newline in a file name can't split it in two.
+		-- `-print0` ends every name with a NUL: text after the last one is a
+		-- name cut short (stdout is capped), so it is left out.
 		local seen: { [string]: boolean } = {}
 		local files = {}
-		for f in string.gmatch(res.stdout, "[^%z]+") do
+		for f in string.gmatch(res.stdout, "([^%z]+)%z") do
 			if not seen[f] then
 				seen[f] = true
 				table.insert(files, f)
 			end
 		end
-		cb(files, cx)
+		cb(files, cx, nil)
 	end)
 end
 

@@ -52,7 +52,13 @@ local function offer_upload(ev: { pane: number }, p: Pending, cx: EffectCx)
 	if #dirs == 0 then
 		return
 	end
-	reports.find(dirs, p.marker, function(files: { string }, _fresh: WindowCx?)
+	reports.find(dirs, p.marker, function(files: { string }, _fresh: WindowCx?, err: string?)
+		if err ~= nil then
+			pcall(function()
+				cx:toast("info", err :: string, "Nothing was typed.")
+			end)
+			return
+		end
 		if #files == 0 or blockutil.busy(ev.pane) then
 			return
 		end

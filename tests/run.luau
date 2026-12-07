@@ -3,6 +3,7 @@ local S = require("./stub")
 local detect = require("../lib/detect")
 local project = require("../lib/project")
 local qf = require("../lib/qf")
+local reports = require("../lib/reports")
 local views = require("../lib/views")
 local links = require("../lib/links")
 local tab = require("../lib/tab")
@@ -624,13 +625,17 @@ test("no upload offer when the run wrote nothing new", function()
 end)
 
 -- A test command runs and finishes in an idle pane at the root of demo-app;
--- `find` answers `stdout`.
-local function offer_after(stdout: string)
+-- `find` answers `stdout` (and `over`'s fields, such as a timeout).
+local function offer_after(stdout: string, over: any?)
 	S.files["/w/repo/.qualflare/test-state.md"] = STATE
 	S.files["/w/repo/qualflare-results/.keep"] = ""
 	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
 	S.process["find /w/repo/qualflare-results"] = function(_argv)
-		return { status = 0, stdout = stdout, stderr = "", timed_out = false }
+		local res: any = { status = 0, stdout = stdout, stderr = "", timed_out = false }
+		for k, v in over or {} do
+			res[k] = v
+		end
+		return res
 	end
 	local real = detect.is_test_command
 	detect.is_test_command = function(_line)
@@ -694,6 +699,63 @@ test("upload offer: a file name with a newline is not split and is left out", fu
 	eq(#S.writes, 1)
 	eq(S.writes[1].text, "qf demo-app collect qualflare-results/a.json")
 	eq(S.toasts[1][3], "1 file(s) with unusual names were left out.")
+end)
+
+test("upload offer: a find that times out types nothing and says so", function()
+	-- killed mid-answer: the last name is cut short ("b.js" of "b.json")
+	offer_after("/w/repo/qualflare-results/a.json\0/w/repo/qualflare-results/b.js", { status = -1, timed_out = true })
+	eq(#S.writes, 0)
+	eq(#S.toasts, 1)
+	eq(S.toasts[1][2], "Searching for reports took too long")
+	eq(S.toasts[1][3], "Nothing was typed.")
+end)
+
+test("upload offer: a last name with no NUL after it is left out", function()
+	offer_after("/w/repo/qualflare-results/a.json\0/w/repo/qualflare-results/b.js")
+	eq(#S.writes, 1)
+	eq(S.writes[1].text, "qf demo-app collect qualflare-results/a.json")
+	eq(S.toasts[1][2], "1 new test report(s)")
+end)
+
+test("upload offer: an answer that lost its NUL bytes types nothing", function()
+	-- NULs stripped: two names run together into one path
+	offer_after("/w/repo/qualflare-results/a.json/w/repo/qualflare-results/b.json")
+	eq(#S.writes, 0)
+	eq(S.toasts[#S.toasts][2], "Couldn't read the list of reports")
+	eq(S.toasts[#S.toasts][3], "Nothing was typed.")
+	-- cut at the first NUL: only the first name, with nothing after it
+	S.writes, S.toasts = {}, {}
+	offer_after("/w/repo/qualflare-results/a.json")
+	eq(#S.writes, 0)
+	eq(S.toasts[#S.toasts][2], "Couldn't read the list of reports")
+end)
+
+test("reports.find says why a list is missing and keeps only whole names", function()
+	local function answer(res: any): ({ string }, string?)
+		S.process["find /d"] = res
+		local files: { string }, why: string? = {}, nil
+		reports.find({ "/d" }, nil, function(f, _cx, err)
+			files, why = f, err
+		end)
+		return files, why
+	end
+	local f, why = answer({ status = -1, stdout = "/d/a.json\0", stderr = "", timed_out = true })
+	eq(#f, 0)
+	eq(why, "Searching for reports took too long")
+	f, why = answer({ status = -1, stdout = "/d/a.json\0", stderr = "", timed_out = false })
+	eq(#f, 0)
+	eq(why, "Searching for reports stopped early")
+	f, why = answer({ status = 0, stdout = "/d/a.json", stderr = "", timed_out = false })
+	eq(#f, 0)
+	eq(why, "Couldn't read the list of reports")
+	-- find exits 1 when a folder can't be read, after listing the rest
+	f, why = answer({ status = 1, stdout = "/d/a.json\0/d/b.json\0/d/c.js", stderr = "find: /d/x: Permission denied", timed_out = false })
+	eq(why, nil)
+	eq(#f, 2)
+	eq(f[2], "/d/b.json")
+	f, why = answer({ status = 0, stdout = "", stderr = "", timed_out = false })
+	eq(#f, 0)
+	eq(why, nil)
 end)
 
 test("command_started records the marker per project root", function()
@@ -995,6 +1057,20 @@ test("upload command: a parked or non-terminal focused pane is skipped", functio
 	upload_from(answer, { { pane = 3, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = true, parked = true } })
 	eq(#S.writes, 0)
 	eq(S.toasts[#S.toasts][2], "Open a terminal in /w/repo at its prompt to upload")
+end)
+
+test("upload command: a find that times out types nothing and is not retried", function()
+	S.files["/w/repo/qualflare-results/b.json"] = ""
+	S.kv.last_runs = { ["/w/repo"] = "/data/markers/5" }
+	S.files["/data/markers/5"] = ""
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.panes = { { pane = 3, kind = "terminal", cwd = "/w/repo", title = "", at_prompt = true } }
+	S.process["find"] = { status = -1, stdout = "", stderr = "", timed_out = true }
+	S.commands.upload.run(S.window_cx(3))
+	eq(#find_runs(), 1)
+	eq(#S.writes, 0)
+	eq(S.toasts[#S.toasts][2], "Searching for reports took too long")
+	eq(S.toasts[#S.toasts][3], "Nothing was typed.")
 end)
 
 ---------------------------------------------------------------------------

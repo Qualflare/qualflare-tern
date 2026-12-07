@@ -156,9 +156,14 @@ local function upload_into(cx: WindowCx, identifier: string, root: string, pane:
 	if type(marker) ~= "string" or not tern.fs.exists(marker) then
 		marker = nil
 	end
-	-- `older`: the files aren't limited to the last test run's.
-	local function type_upload(files: { string }, fresh_cx: WindowCx?, older: boolean)
+	-- `older`: the files aren't limited to the last test run's. `err`: the
+	-- search failed, and a partial list is never typed.
+	local function type_upload(files: { string }, fresh_cx: WindowCx?, older: boolean, err: string?)
 		local wcx = fresh_cx or cx
+		if err ~= nil then
+			wcx:toast("info", err :: string, "Nothing was typed.")
+			return
+		end
 		if #files == 0 then
 			local looked = {}
 			for _, d in dirs do
@@ -184,14 +189,15 @@ local function upload_into(cx: WindowCx, identifier: string, root: string, pane:
 		end
 		wcx:toast("info", `Typed an upload of {typed} report(s)`, sub)
 	end
-	reports.find(dirs, marker, function(files: { string }, fresh_cx: WindowCx?)
-		if #files == 0 and marker ~= nil then
-			reports.find(dirs, nil, function(all: { string }, all_cx: WindowCx?)
-				type_upload(all, all_cx, true)
+	reports.find(dirs, marker, function(files: { string }, fresh_cx: WindowCx?, err: string?)
+		-- A search that failed isn't run a second time.
+		if err == nil and #files == 0 and marker ~= nil then
+			reports.find(dirs, nil, function(all: { string }, all_cx: WindowCx?, all_err: string?)
+				type_upload(all, all_cx, true, all_err)
 			end)
 			return
 		end
-		type_upload(files, fresh_cx, false)
+		type_upload(files, fresh_cx, false, err)
 	end)
 end
 
