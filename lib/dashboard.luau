@@ -198,7 +198,7 @@ function M.view(s: DashState): BlockView
 	local id = s.identifier
 	local data = s.data
 
-	if id == nil then
+	if id == nil and s.error == nil then
 		table.insert(parts, empty({
 			icon = "folder",
 			title = "No Qualflare project here",
@@ -212,9 +212,10 @@ function M.view(s: DashState): BlockView
 		}, {
 			ui.button("Retry", { key = "retry", icon = "repeat", actions = { click = "retry" } }),
 		}))
-	elseif s.error ~= nil and data == nil then
+	elseif s.error ~= nil and (id == nil or data == nil) then
+		-- With no project, the error is the project list's (`qf projects`).
 		local status = s.status or 1
-		local label = qf.explain_read(status, "the dashboard")
+		local label = qf.explain_read(status, if id then "the dashboard" else "the project list")
 		table.insert(parts, empty({ tone = "error", title = label, text = qf.read_error_text(status, s.error, id) }, {
 			ui.button("Retry", { key = "retry", icon = "repeat", actions = { click = "retry" } }),
 		}))

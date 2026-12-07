@@ -772,6 +772,53 @@ test("review: qf projects' no-projects sentence isn't a project", function()
 	eq(#S.kv.known_identifiers, 0)
 end)
 
+local function projects_fail()
+	S.process["/bin/qf projects"] = { status = 7, stdout = "", stderr = "Error: x", timed_out = false }
+end
+
+test("picker: a failed qf projects keeps known_identifiers", function()
+	S.kv.known_identifiers = { "demo-app" }
+	projects_fail()
+	S.blocks.launches.init(S.block_cx(26, "/nowhere"), {}, nil)
+	eq(#S.kv.known_identifiers, 1)
+end)
+
+test("launches pane: no project and qf failing shows the reason, not the neutral state", function()
+	projects_fail()
+	local B = S.blocks.launches
+	local cx = S.block_cx(27, "/nowhere")
+	local s = B.init(cx, {}, nil)
+	local t = S.text(B.view(s, cx).main)
+	has(t, "Can't reach Qualflare")
+	has(t, "Error: x")
+	has(t, "Retry")
+	no(t, "No Qualflare project here")
+end)
+
+test("launches pane: no project and qf missing shows the install hint", function()
+	S.spawn_fail = true
+	local B = S.blocks.launches
+	local cx = S.block_cx(28, "/nowhere")
+	local s = B.init(cx, {}, nil)
+	local t = S.text(B.view(s, cx).main)
+	has(t, "Can't run qf")
+	has(t, "brew install qualflare/tap/qf")
+	no(t, "No Qualflare project here")
+end)
+
+test("launches pane: Retry loads the project list again", function()
+	projects_fail()
+	local B = S.blocks.launches
+	local cx = S.block_cx(29, "/nowhere")
+	local s = B.init(cx, {}, nil)
+	S.process["/bin/qf projects"] = { status = 0, stdout = "demo-app\n", stderr = "", timed_out = false }
+	S.process["/bin/qf demo-app launches list"] = { status = 0, stdout = LAUNCHES, stderr = "", timed_out = false }
+	B.event(s, { ev = "action", act = "retry" }, cx)
+	eq(s.identifier, "demo-app")
+	eq(s.error, nil)
+	has(S.text(B.view(s, cx).main), "8 of 120 failing")
+end)
+
 test("review: hand-offs use the shown project's folder, or are refused", function()
 	plain_projects()
 	S.files["/w/repo/.qualflare/test-state.md"] = STATE
@@ -1623,6 +1670,59 @@ test("dashboard block: an old qf and a logged-out project", function()
 	local out = B.init(S.block_cx(104, nil), { "out" }, nil)
 	eq(out.status, 3)
 	eq(out.outdated, false)
+end)
+
+test("dashboard block: records known_identifiers like the launches pane", function()
+	dash_projects()
+	S.blocks.dashboard.init(S.block_cx(110, nil), { "demo-app" }, nil)
+	local known = S.kv.known_identifiers
+	eq(type(known), "table", "known_identifiers is written")
+	eq(#known, 2)
+	eq(known[1], "demo-app")
+	eq(known[2], "web")
+end)
+
+test("dashboard block: a failed qf projects keeps known_identifiers", function()
+	S.kv.known_identifiers = { "demo-app" }
+	projects_fail()
+	S.blocks.dashboard.init(S.block_cx(111, "/nowhere"), {}, nil)
+	eq(#S.kv.known_identifiers, 1)
+end)
+
+test("dashboard block: no project and qf failing shows the reason, not the neutral state", function()
+	projects_fail()
+	local B = S.blocks.dashboard
+	local cx = S.block_cx(112, "/nowhere")
+	local s = B.init(cx, {}, nil)
+	local t = S.text(B.view(s, cx).main)
+	has(t, "Can't reach Qualflare")
+	has(t, "Error: x")
+	has(t, "Retry")
+	no(t, "No Qualflare project here")
+end)
+
+test("dashboard block: no project and qf missing shows the install hint", function()
+	S.spawn_fail = true
+	local B = S.blocks.dashboard
+	local cx = S.block_cx(113, "/nowhere")
+	local s = B.init(cx, {}, nil)
+	local t = S.text(B.view(s, cx).main)
+	has(t, "Can't run qf")
+	has(t, "brew install qualflare/tap/qf")
+	no(t, "No Qualflare project here")
+end)
+
+test("dashboard block: Retry loads the project list again", function()
+	projects_fail()
+	local B = S.blocks.dashboard
+	local cx = S.block_cx(114, "/nowhere")
+	local s = B.init(cx, {}, nil)
+	S.process["/bin/qf projects"] = { status = 0, stdout = "demo-app\n", stderr = "", timed_out = false }
+	S.process["/bin/qf demo-app overview --days 7"] = { status = 0, stdout = overview_for(7), stderr = "", timed_out = false }
+	B.event(s, { ev = "action", act = "retry" }, cx)
+	eq(s.identifier, "demo-app")
+	eq(s.error, nil)
+	has(S.text(B.view(s, cx).main), "Success rate")
 end)
 
 test("dashboard block: the refresh timer stops once the pane is gone", function()

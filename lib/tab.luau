@@ -327,15 +327,16 @@ function M.view(s: TabState): BlockView
 	local launches = s.launches
 	local id = s.identifier
 
-	if id == nil then
+	if id == nil and s.error == nil then
 		table.insert(parts, empty({
 			icon = "folder",
 			title = "No Qualflare project here",
 			text = "Run /qf-init in Claude Code or omp, or pick a project above.",
 		}))
-	elseif s.error ~= nil and (launches == nil or #(launches :: { any }) == 0) then
+	elseif s.error ~= nil and (id == nil or launches == nil or #(launches :: { any }) == 0) then
+		-- With no project, the error is the project list's (`qf projects`).
 		local status = s.status or 1
-		local label = qf.explain_read(status, "launches")
+		local label = qf.explain_read(status, if id then "launches" else "the project list")
 		table.insert(parts, empty({ tone = "error", title = label, text = qf.read_error_text(status, s.error, id) }, {
 			ui.button("Retry", { key = "retry", icon = "repeat", actions = { click = "retry" } }),
 		}))

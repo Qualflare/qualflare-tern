@@ -6,6 +6,7 @@ local detect = require("./lib/detect")
 local project = require("./lib/project")
 local qf = require("./lib/qf")
 local links = require("./lib/links")
+local picker = require("./lib/picker")
 local tab = require("./lib/tab")
 local dashboard = require("./lib/dashboard")
 local views = require("./lib/views")
@@ -586,30 +587,11 @@ local function schedule(s: BlockState, cx: BlockCx)
 	end)
 end
 
-local function load_projects(s: BlockState, cx: BlockCx)
-	qf.lines({ "projects" }, s.cwd, function(r)
-		local list: { string } = {}
-		for _, line in r.lines do
-			if project.is_identifier(line) then
-				table.insert(list, line)
-			end
-		end
-		tern.kv.set("known_identifiers", table.clone(list))
-		if not r.ok then
-			return
-		end
-		-- A project folder's identifier counts even if `qf projects` lacks it.
-		if s.identifier and not table.find(list, s.identifier :: string) then
-			table.insert(list, 1, s.identifier :: string)
-		end
-		s.projects = list
-		if s.identifier == nil and #list > 0 then
-			s.identifier = list[1]
-			s.error = nil
-			refresh(s, cx)
-			schedule(s, cx)
-		end
-		cx:render()
+-- Loads the project list; a pane with no project starts on the first one.
+local function load_picker(s: BlockState, cx: BlockCx)
+	picker.load(s, cx, function()
+		refresh(s, cx)
+		schedule(s, cx)
 	end)
 end
 
@@ -730,7 +712,7 @@ tern.block.define("launches", {
 			refresh(s, cx)
 			schedule(s, cx)
 		end
-		load_projects(s, cx)
+		load_picker(s, cx)
 		live[cx.pane] = { s = s, cx = cx }
 		return s
 	end,
@@ -742,13 +724,12 @@ tern.block.define("launches", {
 		return tab.view(s)
 	end,
 	event = function(s: BlockState, ev: UiEvent, cx: BlockCx)
-		local last = if type(ev.id) == "string" then string.match(ev.id, "([^%.]+)$") else nil
-		if last == "project" and ev.ev == "change" and type(ev.value) == "string" then
-			s.menu_open = false
-			set_project(s, cx, ev.value)
-		elseif last == "project" and ev.ev == "toggle" then
-			s.menu_open = if type(ev.open) == "boolean" then ev.open else not s.menu_open
-		elseif ev.ev == "select" and launch_seq(ev.item) then
+		if picker.event(s, ev, function(id)
+			set_project(s, cx, id)
+		end) then
+			return
+		end
+		if ev.ev == "select" and launch_seq(ev.item) then
 			s.selected = launch_seq(ev.item)
 		elseif ev.ev == "activate" and launch_seq(ev.item) then
 			s.selected = launch_seq(ev.item)
@@ -759,6 +740,9 @@ tern.block.define("launches", {
 			local act = ev.act
 			if act == "open" then
 				open_selected(s, cx, nil)
+			elseif act == "retry" and s.identifier == nil then
+				-- the project list failed to load: ask qf again
+				load_picker(s, cx)
 			elseif act == "refresh" or act == "retry" then
 				refresh(s, cx)
 			elseif act == "more" then
@@ -776,26 +760,14 @@ tern.block.define("launches", {
 		if key.ctrl or key.meta or key.alt then
 			return false
 		end
-		local n = key.name
-		if s.menu_open then
-			-- The project menu has the keys while it's open.
-			local at = table.find(s.projects, s.menu_active or s.identifier or "") or 0
-			if n == "up" or n == "k" then
-				s.menu_active = s.projects[math.max(at - 1, 1)]
-			elseif n == "down" or n == "j" then
-				s.menu_active = s.projects[math.min(at + 1, #s.projects)]
-			elseif n == "enter" then
-				s.menu_open = false
-				if s.menu_active then
-					set_project(s, cx, s.menu_active :: string)
-				end
-			elseif n == "escape" then
-				s.menu_open = false
-			else
-				return false
-			end
-			return true
+		-- The project menu has the keys while it's open.
+		local menu = picker.key(s, key, function(id)
+			set_project(s, cx, id)
+		end)
+		if menu ~= nil then
+			return menu
 		end
+		local n = key.name
 		if n == "r" then
 			refresh(s, cx)
 		elseif n == "u" then
@@ -891,27 +863,11 @@ local function dash_schedule(s: DashBlock, cx: BlockCx)
 	end)
 end
 
-local function dash_projects(s: DashBlock, cx: BlockCx)
-	qf.lines({ "projects" }, s.cwd, function(r)
-		if not r.ok then
-			return
-		end
-		local list: { string } = {}
-		for _, line in r.lines do
-			if project.is_identifier(line) then
-				table.insert(list, line)
-			end
-		end
-		if s.identifier and not table.find(list, s.identifier :: string) then
-			table.insert(list, 1, s.identifier :: string)
-		end
-		s.projects = list
-		if s.identifier == nil and #list > 0 then
-			s.identifier = list[1]
-			dash_refresh(s, cx)
-			dash_schedule(s, cx)
-		end
-		cx:render()
+-- Loads the project list; a pane with no project starts on the first one.
+local function dash_load_picker(s: DashBlock, cx: BlockCx)
+	picker.load(s, cx, function()
+		dash_refresh(s, cx)
+		dash_schedule(s, cx)
 	end)
 end
 
@@ -974,7 +930,7 @@ tern.block.define("dashboard", {
 			dash_refresh(s, cx)
 			dash_schedule(s, cx)
 		end
-		dash_projects(s, cx)
+		dash_load_picker(s, cx)
 		return s
 	end,
 	title = function(s: DashBlock): string?
@@ -985,18 +941,20 @@ tern.block.define("dashboard", {
 		return dashboard.view(s)
 	end,
 	event = function(s: DashBlock, ev: UiEvent, cx: BlockCx)
-		local last = if type(ev.id) == "string" then string.match(ev.id, "([^%.]+)$") else nil
-		if last == "project" and ev.ev == "change" and type(ev.value) == "string" then
-			s.menu_open = false
-			dash_set_project(s, cx, ev.value)
-		elseif last == "project" and ev.ev == "toggle" then
-			s.menu_open = if type(ev.open) == "boolean" then ev.open else not s.menu_open
-		elseif ev.ev == "action" then
+		if picker.event(s, ev, function(id)
+			dash_set_project(s, cx, id)
+		end) then
+			return
+		end
+		if ev.ev == "action" then
 			local act, id = ev.act, s.identifier
 			if act == "days7" then
 				dash_set_days(s, cx, 7)
 			elseif act == "days28" then
 				dash_set_days(s, cx, 28)
+			elseif act == "retry" and id == nil then
+				-- the project list failed to load: ask qf again
+				dash_load_picker(s, cx)
 			elseif act == "refresh" or act == "retry" then
 				dash_refresh(s, cx)
 			elseif act == "open" and id then
@@ -1010,25 +968,13 @@ tern.block.define("dashboard", {
 		if key.ctrl or key.meta or key.alt then
 			return false
 		end
-		local n = key.name
-		if s.menu_open then
-			local at = table.find(s.projects, s.menu_active or s.identifier or "") or 0
-			if n == "up" or n == "k" then
-				s.menu_active = s.projects[math.max(at - 1, 1)]
-			elseif n == "down" or n == "j" then
-				s.menu_active = s.projects[math.min(at + 1, #s.projects)]
-			elseif n == "enter" then
-				s.menu_open = false
-				if s.menu_active then
-					dash_set_project(s, cx, s.menu_active :: string)
-				end
-			elseif n == "escape" then
-				s.menu_open = false
-			else
-				return false
-			end
-			return true
+		local menu = picker.key(s, key, function(id)
+			dash_set_project(s, cx, id)
+		end)
+		if menu ~= nil then
+			return menu
 		end
+		local n = key.name
 		local id = s.identifier
 		if n == "w" then
 			dash_set_days(s, cx, if s.days == 7 then 28 else 7)

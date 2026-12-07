@@ -24,6 +24,7 @@ local S = {
 	process = {} :: { [string]: any },
 	-- environment variables `tern.getenv` sees; HOME defaults to /home/u
 	env = {} :: { [string]: string },
+	-- `tern.process.run` raises, as when qf isn't installed
 	spawn_fail = false,
 	last_opts = nil :: any,
 	clock = 0,
@@ -231,6 +232,10 @@ tern = {
 	},
 	process = {
 		run = function(argv, opts, cb)
+			if S.spawn_fail then
+				-- what Tern does when the executable can't be started
+				error("no such file or directory: " .. tostring(argv[1]))
+			end
 			table.insert(S.runs, argv)
 			S.last_opts = opts
 			local key = table.concat(argv, " ")
