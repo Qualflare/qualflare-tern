@@ -213,9 +213,9 @@ function M.view(s: DashState): BlockView
 			ui.button("Retry", { key = "retry", icon = "repeat", actions = { click = "retry" } }),
 		}))
 	elseif s.error ~= nil and data == nil then
-		local label = qf.explain(s.status or 1)
-		local text = if s.status == 3 then `Run qf login {id} in a terminal.` else s.error
-		table.insert(parts, empty({ tone = "error", title = label, text = text }, {
+		local status = s.status or 1
+		local label = qf.explain_read(status, "the dashboard")
+		table.insert(parts, empty({ tone = "error", title = label, text = qf.read_error_text(status, s.error, id) }, {
 			ui.button("Retry", { key = "retry", icon = "repeat", actions = { click = "retry" } }),
 		}))
 	elseif data == nil then

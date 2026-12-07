@@ -109,7 +109,47 @@ test("qf.explain maps the CLI's exit codes", function()
 	eq((qf.explain(0)), "Uploaded")
 	eq((qf.explain(3)), "Not logged in")
 	eq((qf.explain(4)), "Forbidden or plan limit")
-	eq((qf.explain(7)), "Server busy, retry")
+	eq((qf.explain(7)), "Network or server problem, retry")
+end)
+
+test("qf.explain_read: titles and tones", function()
+	local rows: { { any } } = {
+		{ 0, "Qualflare answered unexpectedly", "bad" },
+		{ -1, "Timed out", "warn" },
+		{ 7, "Can't reach Qualflare", "warn" },
+		{ 3, "Not logged in", "bad" },
+		{ 4, "No access or plan limit", "bad" },
+		{ 5, "Not found", "bad" },
+		{ 127, "Can't run qf", "bad" },
+	}
+	for _, row in rows do
+		local title, tone = qf.explain_read(row[1], "launches")
+		eq(title, row[2], `title for {row[1]}`)
+		eq(tone, row[3], `tone for {row[1]}`)
+	end
+	local title, tone = qf.explain_read(1, "launches")
+	eq(title, "Couldn't load launches")
+	eq(tone, "bad")
+	eq((qf.explain_read(1, "the dashboard")), "Couldn't load the dashboard")
+end)
+
+test("explain_read: exit 4 title", function()
+	eq((qf.explain_read(4, "launches")), "No access or plan limit")
+end)
+
+test("qf.error_text: a warning first does not hide the error", function()
+	eq(qf.error_text("warning: could not save token\nError: get launches: forbidden (status: 403)\n", 4), "Error: get launches: forbidden (status: 403)")
+	eq(qf.error_text("Error: first\nwarning: w\nError: second\n", 1), "Error: second")
+	eq(qf.error_text("warning: w\nnote: n\n", 7), "exit 7")
+	eq(qf.error_text("Usage: x", 1), "Usage: x")
+	eq(qf.error_text("", 3), "exit 3")
+end)
+
+test("qf.lacks_overview: finds the flag error behind a warning", function()
+	eq(qf.lacks_overview("warning: x\nError: unknown flag: --days\n"), true)
+	eq(qf.lacks_overview('Error: unknown command "overview" for "qf"'), true)
+	eq(qf.lacks_overview("Error: forbidden"), false)
+	eq(qf.lacks_overview(nil), false)
 end)
 
 test("qf.bin: a failed lookup is not remembered", function()
@@ -222,6 +262,24 @@ test("collect lens: exit 3 says how to log in", function()
 	local t = S.text(L.view(s))
 	has(t, "Not logged in")
 	has(t, "qf login demo-app")
+end)
+
+test("collect lens: exit 7 badge and no login hint under QF_TOKEN", function()
+	local L = S.lenses.collect
+	local busy = L.open({ line = "", typed = "", program = "qf", args = { "demo-app", "collect", "x" } }, S.effect_cx())
+	L.line(busy, { text = "Error: collect: failed to send request", links = {} })
+	L.finish(busy, 7)
+	has(S.text(L.view(busy)), "Network or server problem, retry")
+	local s = L.open({ line = "", typed = "", program = "qf", args = { "demo-app", "collect", "x" } }, S.effect_cx())
+	L.line(s, {
+		text = "Error: collect: unauthorized (status: 401) — QF_TOKEN was rejected; check that the secret is a current token for this project",
+		links = {},
+	})
+	L.finish(s, 3)
+	local t = S.text(L.view(s))
+	has(t, "Not logged in")
+	has(t, "QF_TOKEN was rejected")
+	no(t, "qf login demo-app")
 end)
 
 test("list lens: raw until JSON parses, then a launches table", function()
@@ -341,11 +399,81 @@ end)
 
 test("block shows qf's error and the login hint", function()
 	plain_projects()
-	S.process["/bin/qf nologin launches list"] = { status = 3, stdout = "", stderr = "Error: no token loaded; run 'qf login'\n", timed_out = false }
+	-- The CLI's no-token error is a generic failure (exit 1) and already says
+	-- how to log in: qf's own text wins, the plugin adds nothing.
+	S.process["/bin/qf nologin launches list"] = {
+		status = 1,
+		stdout = "",
+		stderr = "Error: no token loaded: set QF_TOKEN in the environment, or run 'qf login <identifier>' (the token is read from a prompt or standard input, never as an argument; `qf login` no longer reads `QF_TOKEN`)\n",
+		timed_out = false,
+	}
 	local B = S.blocks.launches
 	local cx = S.block_cx(6, nil)
 	local s = B.init(cx, { "nologin" }, nil)
-	has(S.text(B.view(s, cx).main), "qf login nologin")
+	local t = S.text(B.view(s, cx).main)
+	has(t, "no token loaded: set QF_TOKEN")
+	no(t, "qf login nologin")
+	-- exit 3 with nothing on stderr: the plugin says how to log in
+	S.process["/bin/qf nologin launches list"] = { status = 3, stdout = "", stderr = "", timed_out = false }
+	local cx2 = S.block_cx(13, nil)
+	local s2 = B.init(cx2, { "nologin" }, nil)
+	has(S.text(B.view(s2, cx2).main), "Run qf login nologin in a terminal.")
+end)
+
+test("launches pane: a non-JSON answer is not titled Uploaded", function()
+	plain_projects()
+	S.process["/bin/qf demo-app launches list"] = { status = 0, stdout = "<html>login</html>", stderr = "", timed_out = false }
+	local B = S.blocks.launches
+	local cx = S.block_cx(14, nil)
+	local s = B.init(cx, { "demo-app" }, nil)
+	local t = S.text(B.view(s, cx).main)
+	has(t, "Qualflare answered unexpectedly")
+	has(t, "qf printed something that isn't JSON")
+	no(t, "Uploaded")
+end)
+
+test("launches pane: a timed out qf says so", function()
+	plain_projects()
+	S.process["/bin/qf demo-app launches list"] = { status = -1, stdout = "", stderr = "", timed_out = true }
+	local B = S.blocks.launches
+	local cx = S.block_cx(15, nil)
+	local s = B.init(cx, { "demo-app" }, nil)
+	local t = S.text(B.view(s, cx).main)
+	has(t, "Timed out")
+	has(t, "qf didn't answer in time")
+	no(t, "exit -1")
+end)
+
+test("launches pane: exit 7 shows the network title and qf's own line", function()
+	plain_projects()
+	S.process["/bin/qf demo-app launches list"] = { status = 7, stdout = "", stderr = "warning: w\nError: get launches: failed to send request", timed_out = false }
+	local B = S.blocks.launches
+	local cx = S.block_cx(16, nil)
+	local s = B.init(cx, { "demo-app" }, nil)
+	local t = S.text(B.view(s, cx).main)
+	has(t, "Can't reach Qualflare")
+	has(t, "failed to send request")
+	no(t, "warning: w")
+end)
+
+test("launches pane: exit 3 shows qf's hint, not a fixed login line", function()
+	plain_projects()
+	S.process["/bin/qf demo-app launches list"] = {
+		status = 3,
+		stdout = "",
+		stderr = "Error: get launches: unauthorized (status: 401) — QF_TOKEN was rejected; check that the secret is a current token for this project",
+		timed_out = false,
+	}
+	local B = S.blocks.launches
+	local cx = S.block_cx(17, nil)
+	local s = B.init(cx, { "demo-app" }, nil)
+	local t = S.text(B.view(s, cx).main)
+	has(t, "QF_TOKEN was rejected")
+	no(t, "Run qf login")
+	S.process["/bin/qf demo-app launches list"] = { status = 3, stdout = "", stderr = "", timed_out = false }
+	local cx2 = S.block_cx(18, nil)
+	local s2 = B.init(cx2, { "demo-app" }, nil)
+	has(S.text(B.view(s2, cx2).main), "Run qf login demo-app in a terminal.")
 end)
 
 test("block without a project explains /qf-init", function()
@@ -1228,10 +1356,15 @@ end)
 
 test("tab: loading, error and no-project states", function()
 	has(S.kind_list(tab.view(st({ loading = true })).main), "skeleton")
-	local e = S.text(tab.view(st({ error = "no token loaded", status = 3 })).main)
+	-- exit 3 with an empty stderr: the plugin's login line
+	local e = S.text(tab.view(st({ error = "exit 3", status = 3 })).main)
 	has(e, "Not logged in")
 	has(e, "qf login demo-app")
 	has(e, "Retry")
+	-- qf's own text wins whenever it printed one
+	local said = S.text(tab.view(st({ error = "Error: no token loaded", status = 3 })).main)
+	has(said, "Error: no token loaded")
+	no(said, "qf login demo-app")
 	local none = st({})
 	none.identifier = nil
 	has(S.text(tab.view(none).main), "No Qualflare project here")
@@ -1354,10 +1487,14 @@ test("dashboard view: states", function()
 	local none = dst({})
 	none.identifier = nil
 	has(S.text(dashboard.view(none).main), "No Qualflare project here")
-	local e = S.text(dashboard.view(dst({ error = "no token loaded", status = 3 })).main)
+	-- exit 3 with an empty stderr: the plugin's login line
+	local e = S.text(dashboard.view(dst({ error = "exit 3", status = 3 })).main)
 	has(e, "Not logged in")
 	has(e, "qf login demo-app")
 	has(e, "Retry")
+	local said = S.text(dashboard.view(dst({ error = "Error: no token loaded", status = 3 })).main)
+	has(said, "Error: no token loaded")
+	no(said, "qf login demo-app")
 	has(S.kind_list(dashboard.view(dst({ loading = true })).main), "skeleton")
 	local old = S.text(dashboard.view(dst({ outdated = true })).main)
 	has(old, "Update qf to use the dashboard")
@@ -1560,6 +1697,26 @@ test("dashboard block: an old qf rejecting --days reads as outdated", function()
 		eq(s.outdated, true, id)
 		has(S.text(B.view(s, S.block_cx(120, nil)).main), "Update qf to use the dashboard")
 	end
+end)
+
+test("dashboard: a warning before the unknown-flag error still shows Update qf", function()
+	dash_projects()
+	S.process["/bin/qf old5 overview --days 7"] = { status = 1, stdout = "", stderr = "warning: x\nError: unknown flag: --days", timed_out = false }
+	local B = S.blocks.dashboard
+	local cx = S.block_cx(121, nil)
+	local s = B.init(cx, { "old5" }, nil)
+	has(S.text(B.view(s, cx).main), "Update qf to use the dashboard")
+end)
+
+test("dashboard: errors use the dashboard wording", function()
+	dash_projects()
+	S.process["/bin/qf boom overview --days 7"] = { status = 1, stdout = "", stderr = "Error: boom", timed_out = false }
+	local B = S.blocks.dashboard
+	local cx = S.block_cx(122, nil)
+	local s = B.init(cx, { "boom" }, nil)
+	local state = find(B.view(s, cx).main, keyed("state"))
+	eq(state.p.title, "Couldn't load the dashboard")
+	eq(state.p.text, "Error: boom")
 end)
 
 ---------------------------------------------------------------------------

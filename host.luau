@@ -198,7 +198,14 @@ tern.lens.define("collect", {
 		if message then
 			table.insert(body, ui.text(message))
 		end
-		if s.status == 3 then
+		-- A rejected QF_TOKEN isn't fixed by logging in: qf's own line says what to do.
+		local token_env = false
+		for _, line in s.lines do
+			if string.find(line, "QF_TOKEN", 1, true) then
+				token_env = true
+			end
+		end
+		if s.status == 3 and not token_env then
 			table.insert(body, ui.text({ ui.span("Run ", "muted"), ui.span(`qf login {s.identifier}`, "code"), ui.span(" in your terminal.", "muted") }))
 		end
 		for _, n in notes do
@@ -833,15 +840,6 @@ type DashBlock = dashboard.DashState & {
 	cache: { [number]: any },
 }
 
--- Whether a failed `qf … overview --days N` came from a qf without the command.
-local function qf_lacks_overview(err: string?): boolean
-	if err == nil then
-		return false
-	end
-	return string.find(err, "unknown flag: --days", 1, true) ~= nil
-		or string.find(err, 'unknown command "overview"', 1, true) ~= nil
-end
-
 local function dash_refresh(s: DashBlock, cx: BlockCx)
 	local id = s.identifier
 	if id == nil then
@@ -863,9 +861,11 @@ local function dash_refresh(s: DashBlock, cx: BlockCx)
 			s.data = s.cache[s.days]
 			s.error, s.status, s.outdated = nil, nil, false
 			s.refreshed = s.now
-		elseif qf_lacks_overview(r.err) or (r.status == 0 and string.find(r.out or "", "Usage:", 1, true) ~= nil) then
+		elseif qf.lacks_overview(r.stderr) or (r.status == 0 and string.find(r.out or "", "Usage:", 1, true) ~= nil) then
 			-- A qf from before `overview`: with --days it fails on the unknown
-			-- flag; asked without flags it prints its help and exits 0.
+			-- flag; asked without flags it prints its help and exits 0. The
+			-- `Usage:` text check serves qf versions from before the
+			-- exit-code release.
 			s.outdated = true
 			s.data = nil
 		elseif r.status == 0 then

@@ -334,9 +334,9 @@ function M.view(s: TabState): BlockView
 			text = "Run /qf-init in Claude Code or omp, or pick a project above.",
 		}))
 	elseif s.error ~= nil and (launches == nil or #(launches :: { any }) == 0) then
-		local label = qf.explain(s.status or 1)
-		local text = if s.status == 3 then `Run qf login {id} in a terminal.` else s.error
-		table.insert(parts, empty({ tone = "error", title = label, text = text }, {
+		local status = s.status or 1
+		local label = qf.explain_read(status, "launches")
+		table.insert(parts, empty({ tone = "error", title = label, text = qf.read_error_text(status, s.error, id) }, {
 			ui.button("Retry", { key = "retry", icon = "repeat", actions = { click = "retry" } }),
 		}))
 	elseif launches == nil then
