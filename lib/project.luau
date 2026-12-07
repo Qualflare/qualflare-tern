@@ -1,6 +1,7 @@
 --!strict
 -- Finds the Qualflare project a directory belongs to, from the
--- `.qualflare/test-state.md` that `/qf-init` (Claude Code or omp) writes.
+-- `.qualflare/test-state.md` that `/qf-init` writes (from Claude Code, Codex,
+-- OpenCode or omp).
 
 local M = {}
 

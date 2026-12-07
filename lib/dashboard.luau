@@ -4,6 +4,7 @@
 -- target, change against the previous window, daily line). A pure function of
 -- the block's state, laid out like the launches pane.
 
+local copy = require("./copy")
 local qf = require("./qf")
 local views = require("./views")
 
@@ -202,7 +203,7 @@ function M.view(s: DashState): BlockView
 		table.insert(parts, empty({
 			icon = "folder",
 			title = "No Qualflare project here",
-			text = "Run /qf-init in Claude Code or omp, or pick a project above.",
+			text = copy.SET_UP_HINT,
 		}))
 	elseif s.outdated then
 		table.insert(parts, empty({

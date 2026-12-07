@@ -1,6 +1,7 @@
 --!strict
 -- Window half: palette commands, Carly exports, and the omp hand-off.
 
+local copy = require("./lib/copy")
 local detect = require("./lib/detect")
 local links = require("./lib/links")
 local project = require("./lib/project")
@@ -23,7 +24,7 @@ local function focused_project(cx: WindowCx): (project.Project?, number?, string
 end
 
 local function no_project(cx: WindowCx)
-	cx:toast("info", "No Qualflare project here", "Run /qf-init in Claude Code or omp to set one up.")
+	cx:toast("info", "No Qualflare project here", copy.SET_UP_TOAST)
 end
 
 -- Opens a Qualflare view of a project, or focuses the pane that already

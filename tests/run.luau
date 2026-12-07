@@ -7,6 +7,7 @@ local views = require("../lib/views")
 local links = require("../lib/links")
 local tab = require("../lib/tab")
 local dashboard = require("../lib/dashboard")
+local copy = require("../lib/copy")
 
 local passed, failed, pending = 0, 0, 0
 local function test(name: string, fn: () -> ())
@@ -2506,6 +2507,44 @@ test("views.open warns once when QF_API_URL is not production", function()
 	eq(#S.toasts, 1, "warns once")
 	eq(S.opened[1], "https://app.qualflare.com/project/demo-app")
 	eq(S.opened[2], "https://app.qualflare.com/project/web")
+end)
+
+---------------------------------------------------------------------------
+-- copy: set-up text names every coding agent that runs /qf-init
+---------------------------------------------------------------------------
+
+test("copy: the launches pane without a project names all four hosts", function()
+	S.process["/bin/qf projects"] = { status = 0, stdout = "", stderr = "", timed_out = false }
+	local B = S.blocks.launches
+	local cx = S.block_cx(140, "/nowhere")
+	local s = B.init(cx, {}, nil)
+	local t = S.text(B.view(s, cx).main)
+	has(t, "No Qualflare project here")
+	has(t, "Claude Code, Codex, OpenCode or omp")
+end)
+
+test("copy: the dashboard without a project names all four hosts", function()
+	S.process["/bin/qf projects"] = { status = 0, stdout = "", stderr = "", timed_out = false }
+	local B = S.blocks.dashboard
+	local cx = S.block_cx(141, "/nowhere")
+	local s = B.init(cx, {}, nil)
+	local t = S.text(B.view(s, cx).main)
+	has(t, "No Qualflare project here")
+	has(t, "Claude Code, Codex, OpenCode or omp")
+end)
+
+test("copy: the no-project toast names all four hosts", function()
+	S.panes = { { pane = 3, kind = "terminal", cwd = "/nowhere", title = "", at_prompt = true } }
+	S.commands.upload.run(S.window_cx(3))
+	eq(#S.toasts, 1)
+	eq(S.toasts[1][2], "No Qualflare project here")
+	eq(S.toasts[1][3], copy.SET_UP_TOAST)
+	eq(#S.writes, 0, "nothing typed")
+end)
+
+test("copy: SET_UP_HINT text is pinned", function()
+	eq(copy.SET_UP_HINT, "Run /qf-init in your coding agent (Claude Code, Codex, OpenCode or omp), or pick a project above.")
+	eq(copy.SET_UP_TOAST, "Run /qf-init in your coding agent (Claude Code, Codex, OpenCode or omp) to set one up.")
 end)
 
 ---------------------------------------------------------------------------

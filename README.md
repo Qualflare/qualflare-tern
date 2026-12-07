@@ -6,7 +6,7 @@ A [Tern](https://docs.stencil.so/tern/) plugin for [Qualflare](https://qualflare
 tern plugin install github.com/Qualflare/qualflare-tern
 ```
 
-It needs the [Qualflare CLI](https://github.com/qualflare/qualflare-cli) (`brew install qualflare/tap/qf`), logged in with `qf login <identifier>`. The plugin never sees your token: every call goes through `qf`. A project is set up when it has `.qualflare/test-state.md`, which `/qf-init` writes in Claude Code or omp ([qualflare-claude-code](https://github.com/Qualflare/qualflare-claude-code)).
+It needs the [Qualflare CLI](https://github.com/qualflare/qualflare-cli) (`brew install qualflare/tap/qf`), logged in with `qf login <identifier>`. The plugin never sees your token: every call goes through `qf`. A project is set up when it has `.qualflare/test-state.md`, which `/qf-init` writes from Claude Code, Codex, OpenCode or omp ([qualflare-ai](https://github.com/Qualflare/qualflare-ai)).
 
 Both halves are included: `host.luau` runs in Tern's session daemon, `window.luau` in each window.
 
@@ -24,23 +24,23 @@ Both halves are included: `host.luau` runs in Tern's session daemon, `window.lua
 - the recent launches and, for the selected one, Qualflare's AI summary (risk, failing areas, recommendations);
 - when the latest run failed, *Where to look*: up to three failure clusters seen since that run started.
 
-*Open on website* shows the launch's test results on the website. *Fix with omp* starts omp on a failed launch. *Upload* types `qf <id> collect …` into a terminal of the project. A menu at the top switches between the projects you're logged in to (`qf projects`). The pane refreshes every minute, and at once when `qf <id> collect` finishes in any terminal, selecting the new launch and marking it *new*.
+*Open on website* shows the launch's test results on the website. *Fix with omp* starts omp on a failed launch; it needs the Qualflare plugin in omp, installed with `omp plugin marketplace add Qualflare/qualflare-ai`, then `omp plugin install qualflare@qualflare`. *Upload* types `qf <id> collect …` into a terminal of the project. A menu at the top switches between the projects you're logged in to (`qf projects`). The pane refreshes every minute, and at once when `qf <id> collect` finishes in any terminal, selecting the new launch and marking it *new*.
 
 Keys: `↑`/`↓` select, `⏎` open on website, `r` refresh, `d` dashboard, `u` upload, `p` project.
 
 **Qualflare dashboard.** *Qualflare: Show dashboard* (or *Dashboard* in the Qualflare pane) opens the project's Overview beside the focused pane, as the website shows it: success rate, flake rate, launch p90, automation, defects opened and launches. Each card shows the latest number, green or red against the project's target, its change against the previous period, and a daily line. Switch between the last 7 and 28 days. Opening a view a project already has open focuses that pane. It needs a `qf` with `qf <id> overview`; an older one gets an "Update qf" message. Keys: `w` window, `r` refresh, `l` launches, `p` project, `⏎` open on website.
 
-Clicking a website launch link (`https://app.qualflare.com/project/<slug>/launches?…p.seq=<n>`) in a terminal opens the Qualflare pane on that launch, when you're logged in to that project. Turn this off with *Qualflare: Toggle opening Qualflare links in Tern*.
+Clicking a website launch link (`https://app.qualflare.com/project/<slug>/launches?…p.seq=<n>`, or the same path on your `app_url`) in a terminal opens the Qualflare pane on that launch, when you're logged in to that project. Turn this off with *Qualflare: Toggle opening Qualflare links in Tern*.
 
 **Palette commands.**
 
 | Command | What it does |
 |---|---|
 | *Qualflare: Show launches* | Opens the Qualflare pane beside the focused pane, for its project |
-| *Qualflare: Upload test results* | Types `qf <id> collect <report folder>` into the focused pane |
+| *Qualflare: Upload test results* | Types `qf <id> collect <report files>` (the reports newer than the project's last test run, or all of them when none are newer) into a terminal of the project that is at its prompt |
 | *Qualflare: Show dashboard* | Opens the Qualflare dashboard beside the focused pane, for its project |
 | *Qualflare: Open website* | Opens the project in the browser |
-| *Qualflare: Fix failing tests with omp* | Starts an omp agent on `/skill:qf-fix` (needs the Qualflare plugin in omp) |
+| *Qualflare: Fix failing tests with omp* | Starts an omp agent on `/skill:qf-fix` (needs the Qualflare plugin in omp, installed with `omp plugin marketplace add Qualflare/qualflare-ai`, then `omp plugin install qualflare@qualflare`) |
 | *Qualflare: Toggle upload prompt after tests* | Turns the upload prompt on or off |
 | *Qualflare: Toggle opening Qualflare links in Tern* | Dashboard launch links open in the Qualflare pane, or in the browser |
 

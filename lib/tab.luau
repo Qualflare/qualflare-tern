@@ -2,6 +2,7 @@
 -- The Qualflare tab's page: a pure function of the block's state, laid out
 -- as Tern's design guide asks (head row, stats strip, view, key legend).
 
+local copy = require("./copy")
 local qf = require("./qf")
 local views = require("./views")
 
@@ -331,7 +332,7 @@ function M.view(s: TabState): BlockView
 		table.insert(parts, empty({
 			icon = "folder",
 			title = "No Qualflare project here",
-			text = "Run /qf-init in Claude Code or omp, or pick a project above.",
+			text = copy.SET_UP_HINT,
 		}))
 	elseif s.error ~= nil and (id == nil or launches == nil or #(launches :: { any }) == 0) then
 		-- With no project, the error is the project list's (`qf projects`).
