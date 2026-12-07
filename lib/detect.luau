@@ -193,11 +193,22 @@ local function is_test_words(words: { string }): boolean
 	return false
 end
 
+-- The commands of `line`: its parts between `&&`, `||`, `;` and `|` (no
+-- quote handling, like `words`).
+function M.simple_commands(line: string): { string }
+	local out = {}
+	local parts = string.gsub(string.gsub(line, "&&", ";"), "|", ";")
+	for part in string.gmatch(parts, "[^;]+") do
+		table.insert(out, part)
+	end
+	return out
+end
+
 -- Is `line`, as typed at the prompt, a test run worth offering an upload for?
 --
--- The line is split on `&&`, `||`, `;` and `|`, and it counts when any part
--- does: `cd packages/web && npm test`, `go test ./... | tee out.txt`. Each
--- part has its wrappers and `VAR=` prefixes removed, so
+-- The line is split by `simple_commands`, and it counts when any part does:
+-- `cd packages/web && npm test`, `go test ./... | tee out.txt`. Each part
+-- has its wrappers and `VAR=` prefixes removed, so
 -- `CI=1 npx playwright test --project=chromium` is looked at as
 -- {"playwright", "test", "--project=chromium"}; the program may still carry a
 -- path (`./gradlew`, `vendor/bin/phpunit`).
@@ -205,8 +216,7 @@ end
 -- Returning true only arms the check: nothing is suggested unless the command
 -- also wrote a report file into one of `report_dirs` while it ran.
 function M.is_test_command(line: string): boolean
-	local parts = string.gsub(string.gsub(line, "&&", ";"), "|", ";")
-	for part in string.gmatch(parts, "[^;]+") do
+	for _, part in M.simple_commands(line) do
 		if is_test_words(M.strip_wrappers(M.words(part))) then
 			return true
 		end

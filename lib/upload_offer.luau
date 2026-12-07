@@ -93,24 +93,38 @@ local function offer_upload(ev: { pane: number, line: string }, p: Pending, cx: 
 end
 
 -- `qf <id> collect …` finishing: remember the result for the status widget.
+-- A line can hold several, like the one-per-package chain the offer types.
+-- Its one status may then come from any of them, so the result is recorded
+-- under every identifier in it (`acme-web, demo-app`), and their panes
+-- refresh even after a failure: the uploads before the failing one went
+-- through, and a pane that finds nothing new marks nothing.
 local function record_upload(line: string, status: number, took_ms: number)
-	local words = detect.strip_wrappers(detect.words(line))
-	if #words < 3 or (string.match(words[1], "([^/]+)$")) ~= "qf" or words[3] ~= "collect" then
-		return
+	local ids: { string } = {}
+	local uploads = 0
+	for _, part in detect.simple_commands(line) do
+		local words = detect.strip_wrappers(detect.words(part))
+		if #words >= 3 and (string.match(words[1], "([^/]+)$")) == "qf" and words[3] == "collect" and not table.find(words, "--dry-run") then
+			uploads += 1
+			if not table.find(ids, words[2]) then
+				table.insert(ids, words[2])
+			end
+		end
 	end
-	if table.find(words, "--dry-run") then
+	if uploads == 0 then
 		return
 	end
 	local label = qf.explain(status)
 	tern.kv.set("last_upload", {
-		identifier = words[2],
+		identifier = table.concat(ids, ", "),
 		status = status,
 		label = label,
 		took_ms = took_ms,
 	})
 	pcall(tern.chrome.refresh)
-	if status == 0 then
-		on_upload(words[2], took_ms)
+	if status == 0 or uploads > 1 then
+		for _, id in ids do
+			on_upload(id, took_ms)
+		end
 	end
 end
 

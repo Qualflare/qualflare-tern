@@ -424,6 +424,14 @@ tern.carly.context(function(cx: WindowCx): string?
 	end
 	local id = (proj :: project.Project).package.identifier
 	local u = tern.kv.get("last_upload")
-	local last = if type(u) == "table" and u.identifier == id then ` Last upload: {u.label}.` else ""
+	local last = ""
+	-- One line can upload to several projects (`acme-web, demo-app`) and has
+	-- one status, so all of them are named: it may belong to any of them.
+	if type(u) == "table" and type(u.identifier) == "string" then
+		local ids = string.split(u.identifier, ", ")
+		if table.find(ids, id) then
+			last = if #ids == 1 then ` Last upload: {u.label}.` else ` Last upload ({u.identifier}): {u.label}.`
+		end
+	end
 	return `Focused pane is in Qualflare project "{id}" (qf {id} …).{last}`
 end)

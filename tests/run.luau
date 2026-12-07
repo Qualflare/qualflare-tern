@@ -1950,6 +1950,97 @@ test("review2: a launch listed before collect finished still counts as the uploa
 	eq(a.fresh, 43)
 end)
 
+-- The line the upload offer types for reports in two packages, with a
+-- Qualflare pane open on each package; returns it and the two panes' states
+-- (demo-app's, acme-web's), both listing seq 42 as the newest launch.
+local function typed_chain(): (string, any, any)
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.panes = {
+		{ pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false },
+		{ pane = 151, title = "" },
+		{ pane = 152, title = "" },
+	}
+	S.process["/bin/qf projects"] = { status = 0, stdout = "demo-app\nacme-web\n", stderr = "", timed_out = false }
+	S.process["/bin/qf demo-app launches list"] = { status = 0, stdout = LAUNCHES, stderr = "", timed_out = false }
+	S.process["/bin/qf acme-web launches list"] = { status = 0, stdout = LAUNCHES, stderr = "", timed_out = false }
+	local B = S.blocks.launches
+	local app = B.init(S.block_cx(151, nil), { "demo-app" }, nil)
+	local web = B.init(S.block_cx(152, nil), { "acme-web" }, nil)
+	real_find({ "/w/repo/qualflare-results/a.json", "/w/repo/packages/web/qualflare-results/b.json" })
+	S.fire("command_started", { pane = 3, line = "pnpm -r test", cwd = "/w/repo" })
+	S.fire("command_finished", { pane = 3, line = "pnpm -r test", status = 0, took_ms = 4000 })
+	eq(#S.writes, 1)
+	local chain = S.writes[1].text
+	eq(chain, "qf acme-web collect packages/web/qualflare-results/b.json && qf demo-app collect qualflare-results/a.json")
+	eq(app.launches[1].seq, 42)
+	eq(web.launches[1].seq, 42)
+	return chain, app, web
+end
+
+test("upload: a typed chain that uploads refreshes and marks each package's pane", function()
+	local chain, app, web = typed_chain()
+	S.process["/bin/qf demo-app launches list"] = { status = 0, stdout = NEWER, stderr = "", timed_out = false }
+	S.process["/bin/qf acme-web launches list"] = { status = 0, stdout = NEWER, stderr = "", timed_out = false }
+	S.fire("command_started", { pane = 3, line = chain, cwd = "/w/repo" })
+	S.fire("command_finished", { pane = 3, line = chain, status = 0, took_ms = 3000 })
+	eq(S.kv.last_upload.identifier, "acme-web, demo-app")
+	eq(S.widgets["last-upload"].render(nil).text, "acme-web, demo-app: Uploaded")
+	for pane, s in { [151] = app, [152] = web } do
+		eq(s.launches[1].seq, 43, s.identifier)
+		eq(s.selected, 43, s.identifier)
+		eq(s.fresh, 43, s.identifier)
+		has(S.text(S.blocks.launches.view(s, S.block_cx(pane, nil)).main), "new")
+	end
+	eq(#S.writes, 1, "the upload itself offers nothing")
+end)
+
+test("upload: a typed chain that fails names every project in it", function()
+	local chain, app, web = typed_chain()
+	-- acme-web's upload, first in the chain, went through; demo-app's was refused
+	S.process["/bin/qf acme-web launches list"] = { status = 0, stdout = NEWER, stderr = "", timed_out = false }
+	S.fire("command_started", { pane = 3, line = chain, cwd = "/w/repo" })
+	S.fire("command_finished", { pane = 3, line = chain, status = 3, took_ms = 3000 })
+	eq(S.kv.last_upload.identifier, "acme-web, demo-app")
+	local w = S.widgets["last-upload"].render(nil)
+	eq(w.text, "acme-web, demo-app: Not logged in")
+	eq(w.tone, "error")
+	eq(web.fresh, 43, "the upload before the failing one went through")
+	eq(web.selected, 43)
+	eq(app.launches[1].seq, 42)
+	eq(app.fresh, nil, "a pane with nothing new marks nothing")
+end)
+
+test("upload: every qf collect in a line counts, a dry run does not", function()
+	plain_projects()
+	local B = S.blocks.launches
+	S.panes = { { pane = 153, title = "" }, { pane = 154, title = "" } }
+	local app = B.init(S.block_cx(153, nil), { "demo-app" }, nil)
+	local web = B.init(S.block_cx(154, nil), { "web" }, nil)
+	S.process["/bin/qf demo-app launches list"] = { status = 0, stdout = NEWER, stderr = "", timed_out = false }
+	S.process["/bin/qf web launches list"] = { status = 0, stdout = NEWER, stderr = "", timed_out = false }
+	S.fire("command_finished", { pane = 9, line = "qf demo-app collect a.xml --dry-run && QF_TIMEOUT=60s qf web collect b.xml | tee up.log", status = 0, took_ms = 5 })
+	eq(S.kv.last_upload.identifier, "web")
+	eq(app.fresh, nil, "a dry run uploads nothing")
+	eq(web.fresh, 43)
+	local runs = ran("/bin/qf web launches list")
+	S.fire("command_finished", { pane = 9, line = "cd web; qf web collect a.xml; qf web collect b.xml", status = 1, took_ms = 5 })
+	eq(S.kv.last_upload.identifier, "web", "one name per project")
+	eq(S.kv.last_upload.label, "Failed")
+	eq(ran("/bin/qf web launches list"), runs + 1, "the first upload may have gone through: one refresh")
+end)
+
+test("Carly: a chain's last upload is told for each project in it, with all their names", function()
+	local chain = typed_chain()
+	S.fire("command_finished", { pane = 3, line = chain, status = 3, took_ms = 3000 })
+	local context = S.exports["@context"].fn
+	S.panes = { { pane = 3, cwd = "/w/repo", title = "" }, { pane = 4, cwd = "/w/repo/packages/web", title = "" } }
+	eq(context(S.window_cx(3)), 'Focused pane is in Qualflare project "demo-app" (qf demo-app …). Last upload (acme-web, demo-app): Not logged in.')
+	eq(context(S.window_cx(4)), 'Focused pane is in Qualflare project "acme-web" (qf acme-web …). Last upload (acme-web, demo-app): Not logged in.')
+	S.fire("command_finished", { pane = 3, line = "qf demo-app collect r.xml", status = 0, took_ms = 900 })
+	eq(context(S.window_cx(3)), 'Focused pane is in Qualflare project "demo-app" (qf demo-app …). Last upload: Uploaded.')
+	eq(context(S.window_cx(4)), 'Focused pane is in Qualflare project "acme-web" (qf acme-web …).')
+end)
+
 test("review2: what changed compares with the last run on the same branch and environment", function()
 	local launches = {
 		{ seq = 42, branch = "feat/checkout", environmentName = "Staging", totalCount = 10, failedCount = 4 },

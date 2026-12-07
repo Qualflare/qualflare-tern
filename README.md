@@ -15,7 +15,7 @@ Both halves are included: `host.luau` runs in Tern's session daemon, `window.lua
 **Upload prompt after tests.** When a test command finishes in a Qualflare project and has written new reports to `qualflare-results/` or `.qualflare/results/`, at the project's root or in one of its packages, Tern types `qf <identifier> collect <reports>` at your prompt, with the identifier of the package that holds them. Press Enter to upload, or clear it. Nothing runs on its own. After a `cd` in the command (`cd packages/web && npm test`) the paths are typed in full. New reports in more than one package (`pnpm -r test`) are typed as one `qf <identifier> collect …` per package, joined by `&&`, each under its own package's identifier; the chain stops at the first upload that fails and is typed whole however many reports there are. `&&` needs a POSIX-style shell: fish before 3.0, nushell and Windows PowerShell 5 do not parse it. A test run that writes no report file (a plain `go test ./...`) doesn't trigger it; use a Qualflare reporter, `--junitxml`, or Playwright's JSON reporter. File names with control characters or bytes that aren't valid UTF-8 are left out.
 
 **Native `qf` output.**
-- `qf <id> collect …` shows a result card: uploaded, not logged in, plan limit, retry. It also shows skipped attachments and an *Open launches* button.
+- `qf <id> collect …` shows a result card: uploaded, not logged in, plan limit, retry. It also shows skipped attachments and an *Open launches* button. A chain of them, as typed for reports in several packages, shows qf's plain output instead: Tern makes no card for a line of several commands.
 - `qf <id> launches list`, `clusters list` and `defects list` show a table instead of JSON. Double-click a row, or press its open button, to see it on the website. The *Raw* toggle shows the JSON.
 
 **Qualflare pane.** *Qualflare: Show launches* opens a Qualflare pane beside the focused one, for that pane's project:
@@ -44,7 +44,7 @@ Clicking a website launch link (`https://app.qualflare.com/project/<slug>/launch
 | *Qualflare: Toggle upload prompt after tests* | Turns the upload prompt on or off |
 | *Qualflare: Toggle opening Qualflare links in Tern* | Dashboard launch links open in the Qualflare pane, or in the browser |
 
-**Status widget.** *Qualflare upload* shows the last `qf collect` result. Add it from the palette with *Edit widgets…*.
+**Status widget.** *Qualflare upload* shows the last `qf collect` result. After a chain it names every project in it (`acme-web, demo-app: Not logged in`), since the chain has one exit status. Add it from the palette with *Edit widgets…*.
 
 **Carly.** Carly can call `plugins.qualflare.launches()`, `clusters()` and `project()`, and knows which Qualflare project the focused pane is in. Ask it "what failed in the last launch?". Each export waits up to 35 seconds for qf.
 
