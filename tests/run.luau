@@ -893,6 +893,55 @@ test("reports.command counts a C1 or invalid-UTF-8 name as left out", function()
 	eq(dropped, 1)
 end)
 
+test("reports.by_package groups by package, sorted, strays to the fallback", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	local proj = project.find("/w/repo") :: project.Project
+	local g = reports.by_package(proj, { "/w/repo/packages/web/qualflare-results/b.json", "/w/repo/qualflare-results/a.json", "/elsewhere/c.json" }, "demo-app")
+	eq(#g, 2)
+	eq(g[1].identifier, "acme-web")
+	eq(table.concat(g[1].files, ","), "/w/repo/packages/web/qualflare-results/b.json")
+	eq(g[2].identifier, "demo-app")
+	eq(table.concat(g[2].files, ","), "/w/repo/qualflare-results/a.json,/elsewhere/c.json")
+end)
+
+test("reports.by_package keys groups by identifier", function()
+	local pa = { path = "a", identifier = "same" }
+	local proj: project.Project = { root = "/w", packages = { pa, { path = "b", identifier = "same" } }, package = pa }
+	local g = reports.by_package(proj, { "/w/a/x.json", "/w/b/y.json" }, "same")
+	eq(#g, 1)
+	eq(#g[1].files, 2)
+end)
+
+test("reports.commands joins one command per package with &&", function()
+	local groups = {
+		{ identifier = "acme-web", files = { "/w/repo/packages/web/qualflare-results/b.json" } },
+		{ identifier = "demo-app", files = { "/w/repo/qualflare-results/a.json", "/elsewhere/c.json" } },
+	}
+	local cmd, typed, dropped, n = reports.commands(groups, nil)
+	eq(cmd, "qf acme-web collect /w/repo/packages/web/qualflare-results/b.json && qf demo-app collect /elsewhere/c.json /w/repo/qualflare-results/a.json")
+	eq(typed, 3); eq(dropped, 0); eq(n, 2)
+	local c2, t2, d2, n2 = reports.commands({ { identifier = "acme-web", files = { "/w/b\nc.json" } }, groups[2] }, nil)
+	eq(c2, "qf demo-app collect /elsewhere/c.json /w/repo/qualflare-results/a.json")
+	eq(t2, 2); eq(d2, 1); eq(n2, 1)
+	local c3, t3, d3, n3 = reports.commands({ { identifier = "acme-web", files = { "/w/b\nc.json" } } }, nil)
+	eq(c3, nil); eq(t3, 0); eq(d3, 1); eq(n3, 0)
+end)
+
+test("reports.dirs and reports.summary", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.files["/w/repo/qualflare-results/.keep"] = ""
+	S.files["/w/repo/packages/web/qualflare-results/.keep"] = ""
+	local proj = project.find("/w/repo") :: project.Project
+	local all = reports.dirs(proj, nil, nil)
+	local web = reports.dirs(proj, nil, "acme-web")
+	assert(table.find(all, "/w/repo/qualflare-results") and table.find(all, "/w/repo/packages/web/qualflare-results"), "all packages")
+	assert(table.find(web, "/w/repo/packages/web/qualflare-results") and not table.find(web, "/w/repo/qualflare-results"), "only web")
+	local suffix, left = reports.summary(1, 0)
+	eq(suffix, ""); eq(left, nil)
+	suffix, left = reports.summary(2, 3)
+	eq(suffix, " in 2 packages"); eq(left, "3 file(s) with unusual names were left out.")
+end)
+
 test("command_started records the marker per project root", function()
 	S.files["/w/repo/.qualflare/test-state.md"] = STATE
 	S.fire("command_started", { pane = 4, line = "npm test", cwd = "/w/repo/src" })
@@ -997,15 +1046,84 @@ test("upload offer: full paths when Tern shows the shell in another folder or no
 	eq(S.writes[2].text, "qf demo-app collect /w/repo/qualflare-results/a.json")
 end)
 
-test("monorepo: reports from two packages are not typed under one identifier", function()
+test("monorepo: reports from two packages are typed one command per package", function()
 	S.files["/w/repo/.qualflare/test-state.md"] = STATE
 	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
 	real_find({ "/w/repo/qualflare-results/a.json", "/w/repo/packages/web/qualflare-results/b.json" })
 	S.fire("command_started", { pane = 3, line = "pnpm -r test", cwd = "/w/repo" })
 	S.fire("command_finished", { pane = 3, line = "pnpm -r test", status = 0, took_ms = 4000 })
+	eq(#S.writes, 1)
+	eq(S.writes[1].text, "qf acme-web collect packages/web/qualflare-results/b.json && qf demo-app collect qualflare-results/a.json")
+	eq(S.toasts[#S.toasts][2], "2 new test report(s) in 2 packages")
+	eq(S.toasts[#S.toasts][3], "One qf collect per package. Press Enter to upload.")
+end)
+
+test("monorepo: a chain after a cd uses full paths", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
+	real_find({ "/w/repo/qualflare-results/a.json", "/w/repo/packages/web/qualflare-results/b.json" })
+	local line = "cd packages/web && npm test"
+	S.fire("command_started", { pane = 3, line = line, cwd = "/w/repo" })
+	S.fire("command_finished", { pane = 3, line = line, status = 0, took_ms = 4000 })
+	eq(#S.writes, 1)
+	eq(S.writes[1].text, "qf acme-web collect /w/repo/packages/web/qualflare-results/b.json && qf demo-app collect /w/repo/qualflare-results/a.json")
+	eq(S.toasts[#S.toasts][2], "2 new test report(s) in 2 packages")
+	eq(S.toasts[#S.toasts][3], "One qf collect per package. Press Enter to upload.")
+end)
+
+test("monorepo: a chain uses full paths when Tern shows the pane in another folder", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
+	real_find({ "/w/repo/qualflare-results/a.json", "/w/repo/packages/web/qualflare-results/b.json" })
+	S.fire("command_started", { pane = 3, line = "pnpm -r test", cwd = "/w/repo" })
+	S.panes[1].cwd = "/w/repo/packages/web"
+	S.fire("command_finished", { pane = 3, line = "pnpm -r test", status = 0, took_ms = 4000 })
+	eq(#S.writes, 1)
+	eq(S.writes[1].text, "qf acme-web collect /w/repo/packages/web/qualflare-results/b.json && qf demo-app collect /w/repo/qualflare-results/a.json")
+	eq(S.toasts[#S.toasts][2], "2 new test report(s) in 2 packages")
+	eq(S.toasts[#S.toasts][3], "One qf collect per package. Press Enter to upload.")
+end)
+
+test("monorepo: an unusable group does not block the others", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
+	real_find({ "/w/repo/qualflare-results/a.json", "/w/repo/packages/web/qualflare-results/b\nc.json" })
+	S.fire("command_started", { pane = 3, line = "pnpm -r test", cwd = "/w/repo" })
+	S.fire("command_finished", { pane = 3, line = "pnpm -r test", status = 0, took_ms = 4000 })
+	eq(#S.writes, 1)
+	eq(S.writes[1].text, "qf demo-app collect qualflare-results/a.json")
+	eq(S.toasts[#S.toasts][2], "1 new test report(s)")
+	eq(S.toasts[#S.toasts][3], "1 file(s) with unusual names were left out.")
+end)
+
+test("monorepo: every group unusable types nothing", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
+	real_find({ "/w/repo/qualflare-results/a\nb.json", "/w/repo/packages/web/qualflare-results/b\nc.json" })
+	S.fire("command_started", { pane = 3, line = "pnpm -r test", cwd = "/w/repo" })
+	S.fire("command_finished", { pane = 3, line = "pnpm -r test", status = 0, took_ms = 4000 })
 	eq(#S.writes, 0)
-	eq(S.toasts[#S.toasts][2], "New reports in 2 packages")
-	eq(S.toasts[#S.toasts][3], "acme-web, demo-app. Nothing was typed: upload each with qf <identifier> collect.")
+	eq(S.toasts[#S.toasts][2], "No uploadable reports")
+	eq(S.toasts[#S.toasts][3], "2 file(s) with unusual names were left out.")
+end)
+
+test("monorepo: a 300-file chain across 3 packages is typed whole", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = "## Packages\n| Path | Identifier |\n|---|---|\n| (root) | demo-app |\n| packages/web | acme-web |\n| packages/api | acme-api |\n"
+	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
+	local fresh = {}
+	for _, dir in { "/w/repo", "/w/repo/packages/web", "/w/repo/packages/api" } do
+		for i = 1, 100 do
+			table.insert(fresh, `{dir}/qualflare-results/r{i}.json`)
+		end
+	end
+	real_find(fresh)
+	S.fire("command_started", { pane = 3, line = "pnpm -r test", cwd = "/w/repo" })
+	S.fire("command_finished", { pane = 3, line = "pnpm -r test", status = 0, took_ms = 4000 })
+	eq(#S.writes, 1)
+	local text = S.writes[1].text
+	eq(select(2, string.gsub(text, "%.json", "")), 300)
+	eq(select(2, string.gsub(text, " && ", "")), 2)
+	eq(S.toasts[#S.toasts][2], "300 new test report(s) in 3 packages")
 end)
 
 ---------------------------------------------------------------------------

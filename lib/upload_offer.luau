@@ -46,37 +46,12 @@ local function command_started(ev: { pane: number, line: string, cwd: string? },
 	end
 end
 
--- The identifier to type for `files`: that of the package whose folder
--- holds them, a file in no package's folder counting for the package the
--- command started in. Nil, with the identifiers sorted, when they span
--- packages.
-local function identifier_for(proj: project.Project, files: { string }): (string?, { string })
-	local ids: { string } = {}
-	for _, f in files do
-		if qf.is_typable(f) then
-			local pkg = project.package_of(proj, f) or proj.package
-			if not table.find(ids, pkg.identifier) then
-				table.insert(ids, pkg.identifier)
-			end
-		end
-	end
-	if #ids <= 1 then
-		return ids[1] or proj.package.identifier, ids
-	end
-	table.sort(ids)
-	return nil, ids
-end
-
 local function offer_upload(ev: { pane: number, line: string }, p: Pending, cx: EffectCx)
 	local extra = tern.kv.get("report_dirs")
 	-- Every package's folders, not only those of the package the command
 	-- started in: `cd packages/web && npm test` and `pnpm --filter web test`
 	-- write into another package's.
-	local paths: { string } = {}
-	for _, pkg in p.project.packages do
-		table.insert(paths, pkg.path)
-	end
-	local dirs = detect.report_dirs(p.project.root, paths, if type(extra) == "table" then extra else nil)
+	local dirs = reports.dirs(p.project, if type(extra) == "table" then extra else nil, nil)
 	if #dirs == 0 then
 		return
 	end
@@ -90,13 +65,9 @@ local function offer_upload(ev: { pane: number, line: string }, p: Pending, cx: 
 		if #files == 0 or blockutil.busy(ev.pane) then
 			return
 		end
-		local id, ids = identifier_for(p.project, files)
-		if id == nil then
-			pcall(function()
-				cx:toast("info", `New reports in {#ids} packages`, `{table.concat(ids, ", ")}. Nothing was typed: upload each with qf <identifier> collect.`)
-			end)
-			return
-		end
+		-- One `qf <identifier> collect` per package; a file in no package's
+		-- folder counts for the package the command started in.
+		local groups = reports.by_package(p.project, files, p.project.package.identifier)
 		-- Relative to the folder the command started in only while the shell
 		-- is still there: after a `cd` (which Tern may not show yet), or when
 		-- Tern shows the pane in another folder or none, paths are typed in full.
@@ -104,7 +75,7 @@ local function offer_upload(ev: { pane: number, line: string }, p: Pending, cx: 
 		if detect.changes_dir(ev.line) or blockutil.cwd(ev.pane) ~= p.cwd then
 			base = nil
 		end
-		local cmd, typed, dropped = reports.command(id :: string, files, base)
+		local cmd, typed, dropped, n = reports.commands(groups, base)
 		if cmd == nil then
 			pcall(function()
 				cx:toast("info", "No uploadable reports", reports.left_out(dropped))
@@ -113,8 +84,10 @@ local function offer_upload(ev: { pane: number, line: string }, p: Pending, cx: 
 		end
 		-- Left on the prompt, not run: the person presses Enter.
 		tern.pane.write(ev.pane, cmd :: string)
+		local suffix, left = reports.summary(n, dropped)
+		local sub = if left then left elseif n == 1 then "Press Enter to upload them to Qualflare" else "One qf collect per package. Press Enter to upload."
 		pcall(function()
-			cx:toast("info", `{typed} new test report(s)`, if dropped > 0 then reports.left_out(dropped) else "Press Enter to upload them to Qualflare")
+			cx:toast("info", `{typed} new test report(s){suffix}`, sub)
 		end)
 	end)
 end
