@@ -30,10 +30,13 @@ function M.app(): string
 	return configured_app() or DEFAULT_APP
 end
 
--- `url` as `scheme://host[:port]/path`: drops any `user:password@` (up to the
--- authority's last `@`), query and fragment, so a token in QF_API_URL is
--- never shown.
+-- `url` as `scheme://host[:port]/path`: drops the userinfo (`user:password@`,
+-- up to the authority's last `@`), the query and the fragment; the path is
+-- kept. qf trims spaces, Unicode ones too, off QF_API_URL and then needs it
+-- to start with `http`, so all whitespace and non-ASCII bytes before the
+-- scheme go first, as does ASCII whitespace at the end.
 function M.redact_url(url: string): string
+	url = string.match(url, "^[%s\128-\255]*(.-)%s*$") or url
 	local s, r = string.match(url, "^(%a[%w+.%-]*://)(.*)$")
 	local scheme: string, rest: string = s or "", r or url
 	local cut = string.find(rest, "[/?#]")

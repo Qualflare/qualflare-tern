@@ -3135,6 +3135,11 @@ test("views.redact_url drops userinfo, query and fragment", function()
 	eq(views.redact_url("https://:tok@host"), "https://host")
 	eq(views.redact_url("user:pw@host:80/a"), "host:80/a") -- no scheme
 	eq(views.redact_url("https://api.qualflare.com/"), "https://api.qualflare.com/")
+	-- qf trims QF_API_URL before parsing it, so a padded value still works
+	eq(views.redact_url(" https://u:tok@api.stage.example.com"), "https://api.stage.example.com")
+	eq(views.redact_url("\thttps://u:tok@api.stage.example.com/v1 \n"), "https://api.stage.example.com/v1")
+	-- Go's strings.TrimSpace trims Unicode spaces too (U+00A0, U+3000)
+	eq(views.redact_url("\u{A0}\u{3000}https://u:tok@api.stage.example.com"), "https://api.stage.example.com")
 end)
 
 -- The warning flag lives in the views module for the whole run, and these
@@ -3168,7 +3173,10 @@ test("views.open stays quiet when app_url is set or the endpoint is the default"
 	S.env.QF_API_URL = "https://u:p@api.qualflare.com"
 	views.open(S.effect_cx(), views.overview_url("demo-app"))
 	eq(#S.toasts, 0, "userinfo only")
-	eq(#S.opened, 3)
+	S.env.QF_API_URL = " https://api.qualflare.com "
+	views.open(S.effect_cx(), views.overview_url("demo-app"))
+	eq(#S.toasts, 0, "padded with spaces, which qf trims")
+	eq(#S.opened, 4)
 end)
 
 test("views.open warns once when QF_API_URL is not production", function()
