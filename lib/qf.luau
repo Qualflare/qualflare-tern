@@ -4,49 +4,44 @@
 
 local M = {}
 
--- Tern started from the Dock gets a short PATH, so look in the usual places.
+-- Tern started from the Dock gets a short PATH, so after PATH look in the
+-- usual install places too.
 local CANDIDATES = {
 	"/opt/homebrew/bin/qf",
 	"/usr/local/bin/qf",
 	"/home/linuxbrew/.linuxbrew/bin/qf",
 }
 
-local cached: string? = nil
-
--- The `qf` executable: the `qf_path` setting, then QF_BIN, then known
--- install locations, then a plain PATH lookup.
+-- The `qf` executable: the `qf_path` setting, then QF_BIN, then each PATH
+-- directory, then known install locations, then the bare name. Nothing is
+-- cached, so installing qf (or changing the setting) works without a restart.
 function M.bin(): string
-	if cached then
-		return cached
-	end
 	local configured = tern.kv.get("qf_path")
 	if type(configured) == "string" and configured ~= "" then
-		cached = configured
 		return configured
 	end
 	local env = tern.getenv("QF_BIN")
 	if env and env ~= "" then
-		cached = env
 		return env
 	end
+	local list = {}
+	for dir in string.gmatch(tern.getenv("PATH") or "", "[^:]+") do
+		table.insert(list, dir .. "/qf")
+	end
+	for _, p in CANDIDATES do
+		table.insert(list, p)
+	end
 	local home = tern.getenv("HOME")
-	local list = table.clone(CANDIDATES)
 	if home then
 		table.insert(list, home .. "/.local/bin/qf")
 		table.insert(list, home .. "/go/bin/qf")
 	end
 	for _, p in list do
 		if tern.fs.exists(p) then
-			cached = p
 			return p
 		end
 	end
-	cached = "qf"
 	return "qf"
-end
-
-function M.reset()
-	cached = nil
 end
 
 -- What a `qf` exit status means (qualflare-cli cmd/main.go).

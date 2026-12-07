@@ -112,6 +112,48 @@ test("qf.explain maps the CLI's exit codes", function()
 	eq((qf.explain(7)), "Server busy, retry")
 end)
 
+test("qf.bin: a failed lookup is not remembered", function()
+	S.kv.qf_path = nil
+	eq(qf.bin(), "qf")
+	S.files["/opt/homebrew/bin/qf"] = ""
+	eq(qf.bin(), "/opt/homebrew/bin/qf")
+end)
+
+test("qf.bin: a later qf_path takes effect", function()
+	S.kv.qf_path = "/x/qf"
+	eq(qf.bin(), "/x/qf")
+	S.kv.qf_path = "/y/qf"
+	eq(qf.bin(), "/y/qf")
+end)
+
+test("qf.bin: PATH wins over the fixed directories", function()
+	S.kv.qf_path = nil
+	S.env.PATH = "/a/bin:/b/bin"
+	S.files["/b/bin/qf"] = ""
+	S.files["/usr/local/bin/qf"] = ""
+	eq(qf.bin(), "/b/bin/qf")
+end)
+
+test("qf.bin: qf_path beats QF_BIN beats PATH", function()
+	S.kv.qf_path = "/k/qf"
+	S.env.QF_BIN = "/e/qf"
+	S.env.PATH = "/a/bin"
+	S.files["/a/bin/qf"] = ""
+	eq(qf.bin(), "/k/qf")
+	S.kv.qf_path = nil
+	eq(qf.bin(), "/e/qf")
+	S.env.QF_BIN = nil
+	eq(qf.bin(), "/a/bin/qf")
+end)
+
+test("qf.bin: an empty PATH entry is skipped", function()
+	S.kv.qf_path = nil
+	S.env.PATH = ":/a/bin"
+	S.files["/qf"] = ""
+	S.files["/a/bin/qf"] = ""
+	eq(qf.bin(), "/a/bin/qf")
+end)
+
 ---------------------------------------------------------------------------
 -- host.luau
 ---------------------------------------------------------------------------
@@ -133,6 +175,16 @@ local function lines(text: string): { { text: string, links: {} } }
 		table.insert(out, { text = l, links = {} })
 	end
 	return out
+end
+
+local function key(name: string): any
+	return { name = name, ctrl = false, alt = false, shift = false, meta = false }
+end
+
+local function plain_projects()
+	S.process["/bin/qf projects"] = { status = 0, stdout = "demo-app\nweb\n", stderr = "", timed_out = false }
+	S.process["/bin/qf demo-app launches list"] = { status = 0, stdout = LAUNCHES, stderr = "", timed_out = false }
+	S.process["/bin/qf web launches list"] = { status = 0, stdout = LAUNCHES, stderr = "", timed_out = false }
 end
 
 test("host registers both lenses, the block and the widget", function()
@@ -211,12 +263,9 @@ test("slugs setting overrides the dashboard slug", function()
 	L.finish(s, 0)
 	L.event(s, { ev = "action", act = "cluster=7" }, S.effect_cx())
 	eq(S.opened[1], "https://app.qualflare.com/project/demo/clusters/7")
-	S.kv.slugs = nil
 end)
 
 test("block loads projects and launches through qf", function()
-	S.kv.qf_path = "/bin/qf"
-	qf.reset()
 	S.process["/bin/qf projects"] = { status = 0, stdout = "demo-app\nweb\n", stderr = "", timed_out = false }
 	S.process["/bin/qf demo-app launches list"] = { status = 0, stdout = LAUNCHES, stderr = "", timed_out = false }
 	local B = S.blocks.launches
@@ -236,7 +285,7 @@ test("block loads projects and launches through qf", function()
 end)
 
 test("block opens on a launch from args and switches project", function()
-	S.process["/bin/qf web launches list"] = { status = 0, stdout = LAUNCHES, stderr = "", timed_out = false }
+	plain_projects()
 	local B = S.blocks.launches
 	local cx = S.block_cx(8, nil)
 	local s = B.init(cx, { "demo-app", "41" }, nil)
@@ -248,6 +297,7 @@ test("block opens on a launch from args and switches project", function()
 end)
 
 test("block keeps the selected launch across refresh", function()
+	plain_projects()
 	local B = S.blocks.launches
 	local cx = S.block_cx(9, nil)
 	local s = B.init(cx, { "demo-app" }, nil)
@@ -260,6 +310,7 @@ test("block keeps the selected launch across refresh", function()
 end)
 
 test("block moves the selection with arrow keys", function()
+	plain_projects()
 	local B = S.blocks.launches
 	local cx = S.block_cx(12, nil)
 	local s = B.init(cx, { "demo-app" }, nil)
@@ -276,6 +327,7 @@ test("block moves the selection with arrow keys", function()
 end)
 
 test("block pages with Show more", function()
+	plain_projects()
 	S.process["/bin/qf paged launches list"] = { status = 0, stdout = '{"items":[{"seq":3,"status":"passed"}],"paging":{"page":1,"pages":2}}', stderr = "", timed_out = false }
 	S.process["/bin/qf paged launches list --page 2"] = { status = 0, stdout = '{"items":[{"seq":2,"status":"passed"}],"paging":{"page":2,"pages":2}}', stderr = "", timed_out = false }
 	local B = S.blocks.launches
@@ -288,6 +340,7 @@ test("block pages with Show more", function()
 end)
 
 test("block shows qf's error and the login hint", function()
+	plain_projects()
 	S.process["/bin/qf nologin launches list"] = { status = 3, stdout = "", stderr = "Error: no token loaded; run 'qf login'\n", timed_out = false }
 	local B = S.blocks.launches
 	local cx = S.block_cx(6, nil)
@@ -304,6 +357,8 @@ test("block without a project explains /qf-init", function()
 end)
 
 test("block buttons hand upload and fix to the window", function()
+	plain_projects()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
 	local B = S.blocks.launches
 	local cx = S.block_cx(10, "/w/repo")
 	local s = B.init(cx, { "demo-app" }, nil)
@@ -342,6 +397,9 @@ test("a test run that writes reports leaves qf collect on the prompt", function(
 end)
 
 test("no upload offer when the run wrote nothing new", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.files["/w/repo/qualflare-results/.keep"] = ""
+	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
 	S.process["find /w/repo/qualflare-results"] = { status = 0, stdout = "", stderr = "", timed_out = false }
 	local real = detect.is_test_command
 	detect.is_test_command = function(_line)
@@ -367,6 +425,7 @@ test("window registers commands and Carly exports", function()
 end)
 
 test("Show launches opens the block in a pane beside the focused one", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
 	S.panes = { { pane = 3, cwd = "/w/repo/packages/web", title = "" } }
 	local cx = S.window_cx(3)
 	S.commands.launches.run(cx)
@@ -376,6 +435,7 @@ test("Show launches opens the block in a pane beside the focused one", function(
 end)
 
 test("Fix with omp starts an agent on qf-fix at the project root", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
 	S.panes = { { pane = 3, cwd = "/w/repo/src", title = "" } }
 	S.commands.fix.run(S.window_cx(3))
 	eq(S.runs[1][1], "agent")
@@ -393,7 +453,6 @@ test("route opens launch links from terminals in the tab", function()
 end)
 
 test("route knows the focused pane's project without qf projects", function()
-	S.kv.known_identifiers = nil
 	S.files["/w/repo/.qualflare/test-state.md"] = STATE
 	S.panes = { { pane = 1, kind = "terminal", cwd = "/w/repo/packages/web", title = "" } }
 	local d = S.routes[1]({ url = "https://app.qualflare.com/project/acme-web/launches?p=launch&p.seq=3", pane = 1, mods = {} }, S.window_cx(1))
@@ -417,7 +476,6 @@ test("route_links=false passes every Qualflare link", function()
 	S.kv.route_links = false
 	S.panes = { { pane = 1, kind = "terminal", cwd = "/w/repo", title = "" } }
 	eq(S.routes[1]({ url = "https://app.qualflare.com/project/demo-app/launches?p=launch&p.seq=42", pane = 1, mods = {} }, S.window_cx(1)), nil)
-	S.kv.route_links = nil
 end)
 
 test("bridge fix starts omp at the project root; upload types into a terminal", function()
@@ -453,18 +511,6 @@ end)
 -- Final review fixes
 ---------------------------------------------------------------------------
 
-local function key(name: string): any
-	return { name = name, ctrl = false, alt = false, shift = false, meta = false }
-end
-
-local function plain_projects()
-	S.kv.qf_path = "/bin/qf"
-	qf.reset()
-	S.process["/bin/qf projects"] = { status = 0, stdout = "demo-app\nweb\n", stderr = "", timed_out = false }
-	S.process["/bin/qf demo-app launches list"] = { status = 0, stdout = LAUNCHES, stderr = "", timed_out = false }
-	S.process["/bin/qf web launches list"] = { status = 0, stdout = LAUNCHES, stderr = "", timed_out = false }
-end
-
 test("review: a restored tab keeps its saved project over launch args", function()
 	plain_projects()
 	local B = S.blocks.launches
@@ -484,12 +530,10 @@ test("review: the refresh timer stops once the tab's pane is gone", function()
 	t.fn()
 	eq(#S.runs, before, "no qf run after the pane closed")
 	eq(#S.timers, 1, "no new timer scheduled")
-	S.panes = {}
 end)
 
 test("review: refresh keeps Show more pages, dedupes and keeps the selection", function()
-	S.kv.qf_path = "/bin/qf"
-	qf.reset()
+	plain_projects()
 	S.process["/bin/qf pg launches list"] = { status = 0, stdout = '{"items":[{"seq":4,"status":"passed"},{"seq":3,"status":"passed"}],"paging":{"page":1,"pages":2}}', stderr = "", timed_out = false }
 	S.process["/bin/qf pg launches list --page 2"] = { status = 0, stdout = '{"items":[{"seq":3,"status":"passed"},{"seq":1,"status":"passed"}],"paging":{"page":2,"pages":2}}', stderr = "", timed_out = false }
 	local B = S.blocks.launches
@@ -528,8 +572,6 @@ test("review: the project menu takes arrow keys and Enter while open", function(
 end)
 
 test("review: qf projects' no-projects sentence isn't a project", function()
-	S.kv.qf_path = "/bin/qf"
-	qf.reset()
 	S.process["/bin/qf projects"] = { status = 0, stdout = "No projects configured. Run 'qf login <identifier> <token>' to get started.\n", stderr = "", timed_out = false }
 	S.kv.known_identifiers = { "stale" }
 	local B = S.blocks.launches
@@ -688,7 +730,6 @@ test("v2: a failing newest launch fetches the three newest clusters", function()
 	eq(ran(CLUSTERS_CMD), 1)
 	eq(#s.clusters, 3)
 	eq(s.clusters[1].label, "a")
-	S.process[CLUSTERS_CMD] = nil
 end)
 
 test("v2: a passing newest launch skips clusters", function()
@@ -709,7 +750,6 @@ test("v2: a failed clusters call hides them without an error", function()
 	S.process[CLUSTERS_CMD] = { status = 0, stdout = "not json", stderr = "", timed_out = false }
 	S.blocks.launches.key(s, key("r"), S.block_cx(43, nil))
 	eq(s.clusters, nil)
-	S.process[CLUSTERS_CMD] = nil
 end)
 
 test("v2: a cluster row opens the cluster on the website", function()
@@ -745,8 +785,6 @@ test("v2: an upload refreshes open panes on that project only, and marks the new
 	eq(closed.launches[1].seq, 42, "a closed pane isn't refreshed")
 	B.key(a, key("r"), S.block_cx(51, nil))
 	eq(a.fresh, nil, "an ordinary refresh clears the mark")
-	S.panes = {}
-	S.process["/bin/qf demo-app launches list"] = { status = 0, stdout = LAUNCHES, stderr = "", timed_out = false }
 end)
 
 test("v2: an upload not listed yet is retried once", function()
@@ -763,8 +801,6 @@ test("v2: an upload not listed yet is retried once", function()
 	eq(a.fresh, 43)
 	eq(a.selected, 43)
 	eq(#S.timers, timers + 1, "no second retry")
-	S.panes = {}
-	S.process["/bin/qf demo-app launches list"] = { status = 0, stdout = LAUNCHES, stderr = "", timed_out = false }
 end)
 
 test("v2: a pane saved by 0.2.0 restores", function()
@@ -791,8 +827,6 @@ test("review2: pressing R while the upload refresh is in flight still marks the 
 	S.defer = false
 	eq(a.selected, 43)
 	eq(a.fresh, 43)
-	S.panes = {}
-	S.process["/bin/qf demo-app launches list"] = { status = 0, stdout = LAUNCHES, stderr = "", timed_out = false }
 end)
 
 test("review2: a launch listed before collect finished still counts as the upload's", function()
@@ -808,8 +842,6 @@ test("review2: a launch listed before collect finished still counts as the uploa
 	S.fire("command_finished", { pane = 9, line = "qf demo-app collect r.xml", status = 0, took_ms = 8000 })
 	eq(a.selected, 43)
 	eq(a.fresh, 43)
-	S.panes = {}
-	S.process["/bin/qf demo-app launches list"] = { status = 0, stdout = LAUNCHES, stderr = "", timed_out = false }
 end)
 
 test("review2: what changed compares with the last run on the same branch and environment", function()
@@ -853,8 +885,6 @@ test("review2: switching project drops the old project's clusters and mark", fun
 	eq(s.clusters, nil)
 	eq(s.fresh, nil)
 	S.flush()
-	S.defer = false
-	S.process[CLUSTERS_CMD] = nil
 end)
 
 test("polish: a newest run marked failed without counts still fetches clusters", function()
@@ -962,7 +992,6 @@ test("links parse launch URLs and the bridge", function()
 	eq(links.identifier_for("acme-web", { "api", "web" }), "web")
 	eq(links.identifier_for("api", { "api", "web" }), "api")
 	eq(links.identifier_for("nope", { "api", "web" }), nil)
-	S.kv.slugs = nil
 	local u = links.bridge("fix", { id = "web", root = "/w/my repo" })
 	eq(u, "qualflare-tern:fix?id=web&root=%2Fw%2Fmy%20repo")
 	local action, params = links.parse_bridge(u)
@@ -972,8 +1001,6 @@ test("links parse launch URLs and the bridge", function()
 end)
 
 test("qf.lines returns trimmed non-empty lines", function()
-	S.kv.qf_path = "/bin/qf"
-	qf.reset()
 	S.process["/bin/qf projects"] = { status = 0, stdout = "app-landing\n stage\n\nstarter\n", stderr = "", timed_out = false }
 	local got: any
 	qf.lines({ "projects" }, nil, function(r)
@@ -1463,7 +1490,6 @@ test("window: Show dashboard and the bridge open the dashboard beside", function
 	eq(S.routes[1]({ url = "qualflare-tern:dashboard?id=demo-app", pane = 5, mods = {} }, wcx).handled, true)
 	eq(S.routes[1]({ url = "qualflare-tern:dashboard?id=..%2Fx", pane = 3, mods = {} }, wcx).handled, true)
 	eq(#wcx.blocks, 2)
-	S.panes = {}
 end)
 
 test("review: an unknown data age keeps the cards; all-empty numbers explain why", function()
@@ -1590,7 +1616,6 @@ test("polish: opening a view a project already has focuses that pane", function(
 	-- a project with no open view still gets a new pane
 	S.routes[1]({ url = "qualflare-tern:dashboard?id=web", pane = 3, mods = {} }, cx)
 	eq(cx.blocks[1][1], "qualflare.dashboard")
-	S.panes = {}
 end)
 
 test("polish: the Dashboard button has its own icon", function()

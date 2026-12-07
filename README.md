@@ -55,10 +55,12 @@ Settings live in the plugin's `kv.json` (`<state>/plugin-data/qualflare/`):
 | Key | Default | Meaning |
 |---|---|---|
 | `auto_prompt` | `true` | The upload prompt after test runs |
-| `qf_path` | found on `PATH`, then `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/go/bin` | The `qf` executable |
+| `qf_path` | searched (see below) | The `qf` executable |
 | `report_dirs` | `[]` | More report folders to watch, relative to the package |
 | `slugs` | `{}` | Dashboard slug per `qf` identifier, when they differ (`{"web": "acme-web"}`) |
 | `route_links` | `true` | Open website launch links clicked in terminals in the Qualflare pane |
+
+The plugin looks for `qf` on every call, in this order: the `qf_path` setting, the `QF_BIN` environment variable, each folder on `PATH`, then `/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`, `~/.local/bin` and `~/go/bin`, and finally plain `qf`. Nothing is remembered, so installing qf or changing `qf_path` works without restarting Tern.
 
 ## Development
 
