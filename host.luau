@@ -329,11 +329,6 @@ local function running(pane: number): boolean
 	return false
 end
 
--- An identifier as `qf projects` prints it, not a sentence it may print instead.
-local function is_identifier(line: string): boolean
-	return string.match(line, "^[%w][%w%-_%.]*$") ~= nil
-end
-
 local REFRESH_MS = 60000
 -- An upload's launch may not be listed at once; look again once after this.
 local UPLOAD_RETRY_MS = 5000
@@ -595,7 +590,7 @@ local function load_projects(s: BlockState, cx: BlockCx)
 	qf.lines({ "projects" }, s.cwd, function(r)
 		local list: { string } = {}
 		for _, line in r.lines do
-			if is_identifier(line) then
+			if project.is_identifier(line) then
 				table.insert(list, line)
 			end
 		end
@@ -903,7 +898,7 @@ local function dash_projects(s: DashBlock, cx: BlockCx)
 		end
 		local list: { string } = {}
 		for _, line in r.lines do
-			if is_identifier(line) then
+			if project.is_identifier(line) then
 				table.insert(list, line)
 			end
 		end

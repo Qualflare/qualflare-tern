@@ -276,7 +276,7 @@ tern.route.link(function(link: LinkRequest, cx: WindowCx): RouteDecision?
 		local view = VIEW_ACTIONS[action]
 		if view then
 			-- Open the other Qualflare view beside the pane that asked.
-			if from_qualflare and type(id) == "string" and string.match(id, "^[%w][%w%-_%.]*$") then
+			if from_qualflare and type(id) == "string" and project.is_identifier(id :: string) then
 				open_view(cx, view, id :: string, { target = link.pane })
 			end
 			return { handled = true }

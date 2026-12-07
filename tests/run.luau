@@ -78,6 +78,49 @@ test("find picks the deepest package containing cwd", function()
 	eq(project.find("/elsewhere"), nil)
 end)
 
+test("project.is_identifier accepts qf's identifiers and refuses the rest", function()
+	for _, id in { "demo-app", "web", "a.b", "Acme_1" } do
+		eq(project.is_identifier(id), true, `expected is_identifier("{id}")`)
+	end
+	for _, id in { "", "-x", "--help", ".hidden", "a b", "a/b", "No projects configured." } do
+		eq(project.is_identifier(id), false, `expected not is_identifier("{id}")`)
+	end
+	for _, id in { "login", "logout", "projects", "version", "list-formats", "formats", "lf", "help", "completion", "__complete", "validate" } do
+		eq(project.is_identifier(id), false, `expected reserved "{id}" refused`)
+	end
+end)
+
+test("parse_packages skips reserved identifiers and unsafe paths", function()
+	local p = project.parse_packages([[
+## Packages
+| Path | Identifier |
+|------|------------|
+| (root) | login |
+| ../../.. | evil |
+| /etc | abs |
+| a/../b | x |
+| ~/x | tilde |
+| packages/web | acme-web |
+]])
+	eq(#p, 1)
+	eq(p[1].path, "packages/web")
+	eq(p[1].identifier, "acme-web")
+end)
+
+test("find stops at the Git root", function()
+	S.files["/w/.qualflare/test-state.md"] = STATE
+	S.files["/w/repo/.git/HEAD"] = ""
+	eq(project.find("/w/repo/src"), nil)
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	eq((project.find("/w/repo/src") :: any).root, "/w/repo")
+end)
+
+test("find ignores a test-state.md in the home folder", function()
+	S.files["/home/u/.qualflare/test-state.md"] = STATE
+	eq(project.find("/home/u/proj"), nil)
+	eq(project.find("/home/u"), nil)
+end)
+
 test("strip_wrappers drops env assignments and runners", function()
 	local w = detect.strip_wrappers(detect.words("CI=1 FOO=bar npx playwright test --project=x"))
 	eq(w[1], "playwright")
@@ -1647,6 +1690,17 @@ test("window: Show dashboard and the bridge open the dashboard beside", function
 	eq(S.routes[1]({ url = "qualflare-tern:dashboard?id=demo-app", pane = 5, mods = {} }, wcx).handled, true)
 	eq(S.routes[1]({ url = "qualflare-tern:dashboard?id=..%2Fx", pane = 3, mods = {} }, wcx).handled, true)
 	eq(#wcx.blocks, 2)
+end)
+
+test("link route: a reserved identifier in a bridge link opens nothing", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.panes = { { pane = 3, kind = "plugin", cwd = "", title = "", block = "qualflare.launches" } }
+	local cx = S.window_cx(3)
+	eq(S.routes[1]({ url = "qualflare-tern:dashboard?id=login", pane = 3, mods = {} }, cx).handled, true)
+	eq(#cx.blocks, 0)
+	-- the same link with a real identifier does open, so the 0 above is the rule's doing
+	S.routes[1]({ url = "qualflare-tern:dashboard?id=demo-app", pane = 3, mods = {} }, cx)
+	eq(#cx.blocks, 1)
 end)
 
 test("review: an unknown data age keeps the cards; all-empty numbers explain why", function()
