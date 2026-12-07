@@ -146,7 +146,7 @@ local function upload_into(cx: WindowCx, identifier: string, root: string, pane:
 		end
 	end
 	local extra = tern.kv.get("report_dirs")
-	local dirs = detect.report_dirs(root, pkg_path, if type(extra) == "table" then extra else nil)
+	local dirs = detect.report_dirs(root, { pkg_path }, if type(extra) == "table" then extra else nil)
 	if #dirs == 0 then
 		cx:toast("info", "No report folder yet", "Run your tests with a Qualflare reporter, or /qf-run.")
 		return

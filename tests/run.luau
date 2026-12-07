@@ -624,6 +624,43 @@ test("no upload offer when the run wrote nothing new", function()
 	eq(#S.writes, 0)
 end)
 
+-- A `find` stub that answers like the real one: the files of `fresh` (all
+-- newer than any marker) and, when argv has no `-newer`, of `old`, that lie
+-- under the folders named in argv. Each file also goes into S.files, so its
+-- folders exist.
+local function real_find(fresh: { string }, old: { string }?)
+	for _, f in fresh do
+		S.files[f] = ""
+	end
+	for _, f in old or {} do
+		S.files[f] = ""
+	end
+	S.process["find"] = function(argv)
+		local dirs = {}
+		local i = 2
+		while argv[i] ~= nil and string.sub(argv[i], 1, 1) ~= "-" and argv[i] ~= "(" do
+			table.insert(dirs, argv[i])
+			i += 1
+		end
+		local pool = table.clone(fresh)
+		if not table.find(argv, "-newer") then
+			for _, f in old or {} do
+				table.insert(pool, f)
+			end
+		end
+		local out = {}
+		for _, f in pool do
+			for _, d in dirs do
+				if string.sub(f, 1, #d + 1) == d .. "/" then
+					table.insert(out, f .. "\0")
+					break
+				end
+			end
+		end
+		return { status = 0, stdout = table.concat(out), stderr = "", timed_out = false }
+	end
+end
+
 -- A test command runs and finishes in an idle pane at the root of demo-app;
 -- `find` answers `stdout` (and `over`'s fields, such as a timeout).
 local function offer_after(stdout: string, over: any?)
@@ -769,6 +806,108 @@ test("command_started records the marker per project root", function()
 	S.kv.auto_prompt = false
 	S.fire("command_started", { pane = 7, line = "npm test", cwd = "/w/repo" })
 	eq(S.kv.last_runs["/w/repo"], "/data/markers/7", "recorded with the upload prompt off too")
+end)
+
+test("report_dirs covers the root and every package's report folders", function()
+	for _, f in {
+		"/w/repo/.qualflare/results/a",
+		"/w/repo/qualflare-results/a",
+		"/w/repo/packages/web/.qualflare/results/a",
+		"/w/repo/packages/web/qualflare-results/a",
+		"/w/repo/packages/web/out/a",
+		"/abs/a",
+	} do
+		S.files[f] = ""
+	end
+	local d = detect.report_dirs("/w/repo", { "", "packages/web" }, { "out", "/abs" })
+	eq(
+		table.concat(d, " "),
+		"/w/repo/.qualflare/results /w/repo/qualflare-results /w/repo/packages/web/.qualflare/results /w/repo/packages/web/qualflare-results /abs /w/repo/packages/web/out"
+	)
+	eq(table.concat(detect.report_dirs("/w/repo", { "" }, nil), " "), "/w/repo/.qualflare/results /w/repo/qualflare-results")
+end)
+
+test("project.package_of picks the package whose folder holds a path", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	local p = project.find("/w/repo") :: any
+	eq(project.package_of(p, "/w/repo/packages/web/qualflare-results/a.json").identifier, "acme-web")
+	eq(project.package_of(p, "/w/repo/qualflare-results/a.json").identifier, "demo-app")
+	eq(project.package_of(p, "/w/repo/packages/webapp/a.json").identifier, "demo-app")
+	eq(project.package_of(p, "/w/repo-old/a.json"), nil)
+	eq(project.package_of(p, "/elsewhere/a.json"), nil)
+	S.files["/v/.qualflare/test-state.md"] = "## Packages\n| Path | Identifier |\n|---|---|\n| web | v-web |\n"
+	local v = project.find("/v/web") :: any
+	eq(project.package_of(v, "/v/qualflare-results/a.json"), nil, "no package holds the root's own folder")
+end)
+
+test("detect.changes_dir spots a folder change anywhere in the line", function()
+	for _, l in { "cd packages/web && npm test", "npm test; cd ..", "(cd web && npm test)", "pushd web && npm test", "{ cd web; npm test; }", "FOO=1 cd web&&npm test" } do
+		eq(detect.changes_dir(l), true, `expected changes_dir("{l}")`)
+	end
+	for _, l in { "npm test", "pnpm --filter web test", "npx jest --cd", "go test ./cdk/..." } do
+		eq(detect.changes_dir(l), false, `expected not changes_dir("{l}")`)
+	end
+end)
+
+test("monorepo: a --filter run from the root offers the package's reports under its identifier", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
+	real_find({ "/w/repo/packages/web/qualflare-results/a.json" })
+	S.fire("command_started", { pane = 3, line = "pnpm --filter web test", cwd = "/w/repo" })
+	S.fire("command_finished", { pane = 3, line = "pnpm --filter web test", status = 1, took_ms = 4000 })
+	eq(#S.writes, 1)
+	eq(S.writes[1].text, "qf acme-web collect packages/web/qualflare-results/a.json")
+	eq(S.toasts[#S.toasts][2], "1 new test report(s)")
+end)
+
+test("upload offer: a run inside a package offers its own .qualflare/results", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.panes = { { pane = 3, cwd = "/w/repo/packages/web", program = "zsh", title = "", busy = false } }
+	real_find({ "/w/repo/packages/web/.qualflare/results/junit/T1.xml" })
+	S.fire("command_started", { pane = 3, line = "npm test", cwd = "/w/repo/packages/web" })
+	S.fire("command_finished", { pane = 3, line = "npm test", status = 1, took_ms = 4000 })
+	eq(#S.writes, 1)
+	eq(S.writes[1].text, "qf acme-web collect .qualflare/results/junit/T1.xml")
+end)
+
+test("monorepo: after a cd the offer types full paths", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
+	real_find({ "/w/repo/qualflare-results/a.json" })
+	local line = "cd packages/web && npm test"
+	S.fire("command_started", { pane = 3, line = line, cwd = "/w/repo" })
+	-- Tern may not show the new folder yet: the cd in the line is enough
+	S.fire("command_finished", { pane = 3, line = line, status = 0, took_ms = 4000 })
+	eq(#S.writes, 1)
+	eq(S.writes[1].text, "qf demo-app collect /w/repo/qualflare-results/a.json")
+end)
+
+test("upload offer: full paths when Tern shows the shell in another folder or none", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
+	real_find({ "/w/repo/qualflare-results/a.json" })
+	S.fire("command_started", { pane = 3, line = "npm test", cwd = "/w/repo" })
+	S.panes[1].cwd = "/w/repo/docs" -- an alias or function moved the shell
+	S.fire("command_finished", { pane = 3, line = "npm test", status = 0, took_ms = 4000 })
+	eq(#S.writes, 1)
+	eq(S.writes[1].text, "qf demo-app collect /w/repo/qualflare-results/a.json")
+	S.panes[1].cwd = "/w/repo"
+	S.fire("command_started", { pane = 3, line = "npm test", cwd = "/w/repo" })
+	S.panes[1].cwd = nil
+	S.fire("command_finished", { pane = 3, line = "npm test", status = 0, took_ms = 4000 })
+	eq(#S.writes, 2)
+	eq(S.writes[2].text, "qf demo-app collect /w/repo/qualflare-results/a.json")
+end)
+
+test("monorepo: reports from two packages are not typed under one identifier", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
+	real_find({ "/w/repo/qualflare-results/a.json", "/w/repo/packages/web/qualflare-results/b.json" })
+	S.fire("command_started", { pane = 3, line = "pnpm -r test", cwd = "/w/repo" })
+	S.fire("command_finished", { pane = 3, line = "pnpm -r test", status = 0, took_ms = 4000 })
+	eq(#S.writes, 0)
+	eq(S.toasts[#S.toasts][2], "New reports in 2 packages")
+	eq(S.toasts[#S.toasts][3], "acme-web, demo-app. Nothing was typed: upload each with qf <identifier> collect.")
 end)
 
 ---------------------------------------------------------------------------
@@ -1071,6 +1210,15 @@ test("upload command: a find that times out types nothing and is not retried", f
 	eq(#S.writes, 0)
 	eq(S.toasts[#S.toasts][2], "Searching for reports took too long")
 	eq(S.toasts[#S.toasts][3], "Nothing was typed.")
+end)
+
+test("upload command: a package's own .qualflare/results is searched", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.panes = { { pane = 3, kind = "terminal", cwd = "/w/repo/packages/web", title = "", at_prompt = true } }
+	real_find({ "/w/repo/packages/web/.qualflare/results/junit/T1.xml" })
+	S.commands.upload.run(S.window_cx(3))
+	eq(#S.writes, 1)
+	eq(S.writes[1].text, "qf acme-web collect .qualflare/results/junit/T1.xml")
 end)
 
 ---------------------------------------------------------------------------
@@ -1666,24 +1814,22 @@ test("monorepo: hooks, find and typed command work end to end", function()
 	S.panes = { { pane = 3, cwd = "/w/repo", program = "zsh", title = "", busy = false } }
 	local five = {}
 	for i = 1, 5 do
-		table.insert(five, `/w/repo/packages/web/.qualflare/results/junit/T{i}.xml\0`)
+		table.insert(five, `/w/repo/packages/web/.qualflare/results/junit/T{i}.xml`)
 	end
-	S.process["find /w/repo"] = function(argv)
-		local out = if argv[#argv] == "-print0" then table.concat(five) else ""
-		return { status = 0, stdout = out, stderr = "", timed_out = false }
-	end
+	real_find(five)
 	local line = "cd packages/web && pnpm --filter web test"
 	S.fire("command_started", { pane = 3, line = line, cwd = "/w/repo" })
 	eq(S.files["/data/markers/3"], "", "the marker file is written")
 	eq(type(S.kv.last_runs), "table", "last_runs recorded")
 	eq(S.kv.last_runs["/w/repo"], "/data/markers/3")
+	-- the shell ends in the package
+	S.panes[1].cwd = "/w/repo/packages/web"
 	S.fire("command_finished", { pane = 3, line = line, status = 0, took_ms = 4000 })
+	local f = find_runs()
+	eq(#f, 1)
+	assert(table.find(f[1], "/w/repo/packages/web/.qualflare/results"), "find skips the package's folder: " .. table.concat(f[1], " "))
 	eq(#S.writes, 1)
-	local paths = {}
-	for i = 1, 5 do
-		table.insert(paths, `packages/web/.qualflare/results/junit/T{i}.xml`)
-	end
-	eq(S.writes[1].text, "qf demo-app collect " .. table.concat(paths, " "))
+	eq(S.writes[1].text, "qf acme-web collect " .. table.concat(five, " "))
 	eq(S.toasts[#S.toasts][2], "5 new test report(s)")
 end)
 

@@ -1,6 +1,6 @@
 --!strict
 -- Helpers the Qualflare blocks and the upload offer share: the refresh
--- period and whether a pane is still there.
+-- period, whether a pane is still there, and where its shell is.
 
 local M = {}
 
@@ -14,6 +14,17 @@ function M.alive(pane: number): boolean
 		end
 	end
 	return false
+end
+
+-- The pane's working directory as the host last heard it; nil when unknown
+-- or when the pane is gone.
+function M.cwd(pane: number): string?
+	for _, p in tern.pane.list() do
+		if p.pane == pane then
+			return if p.cwd ~= nil and p.cwd ~= "" then p.cwd else nil
+		end
+	end
+	return nil
 end
 
 -- Whether the pane is running a command; a pane that's gone counts as busy.

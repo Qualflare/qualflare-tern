@@ -214,6 +214,18 @@ function M.is_test_command(line: string): boolean
 	return false
 end
 
+-- Whether `line` may leave the shell in another folder than it started in:
+-- a `cd`, `pushd`, `popd` or zsh's `chdir` anywhere in it. One in a subshell
+-- counts too, which only means the offer types full paths.
+function M.changes_dir(line: string): boolean
+	for w in string.gmatch(line, "[^%s;&|(){}]+") do
+		if w == "cd" or w == "pushd" or w == "popd" or w == "chdir" then
+			return true
+		end
+	end
+	return false
+end
+
 -- Whether a command that ended with `status` should still get the upload
 -- prompt: passes and failures yes, a run interrupted with Ctrl-C or killed
 -- by a signal (128 + signal, or negative) no, since its report may be partial.
@@ -221,22 +233,34 @@ function M.finished_normally(status: number): boolean
 	return status >= 0 and status < 128
 end
 
--- Where reports from a run in `project` can land, as absolute directories.
--- `/qf-run` writes under `.qualflare/results/`; the Qualflare reporters
--- default to `qualflare-results/` in the package; `extra` comes from the
--- `report_dirs` setting (paths relative to the package).
-function M.report_dirs(root: string, package_path: string, extra: { string }?): { string }
-	local pkg = if package_path == "" then root else root .. "/" .. package_path
-	local dirs = {
-		root .. "/.qualflare/results",
-		pkg .. "/qualflare-results",
-	}
-	if pkg ~= root then
-		table.insert(dirs, root .. "/qualflare-results")
+-- Where reports from a run in the project at `root` can land, as absolute
+-- directories that exist: `.qualflare/results/` (`/qf-run` writes there) and
+-- `qualflare-results/` (the Qualflare reporters' default) at the root and in
+-- each package of `package_paths` (relative to `root`, "" for the root
+-- package), then `extra`, the `report_dirs` setting's folders, relative to
+-- each of those packages.
+function M.report_dirs(root: string, package_paths: { string }, extra: { string }?): { string }
+	local dirs: { string } = {}
+	local function add(d: string)
+		if not table.find(dirs, d) then
+			table.insert(dirs, d)
+		end
+	end
+	local pkgs: { string } = {}
+	for _, path in package_paths do
+		table.insert(pkgs, if path == "" then root else root .. "/" .. path)
+	end
+	local bases = table.clone(pkgs)
+	table.insert(bases, 1, root)
+	for _, base in bases do
+		add(base .. "/.qualflare/results")
+		add(base .. "/qualflare-results")
 	end
 	local list: { string } = extra or {}
-	for _, d in list do
-		table.insert(dirs, if string.sub(d, 1, 1) == "/" then d else pkg .. "/" .. d)
+	for _, pkg in pkgs do
+		for _, d in list do
+			add(if string.sub(d, 1, 1) == "/" then d else pkg .. "/" .. d)
+		end
 	end
 	local out = {}
 	for _, d in dirs do
@@ -247,18 +271,20 @@ function M.report_dirs(root: string, package_path: string, extra: { string }?): 
 	return out
 end
 
--- `p` relative to `cwd` when it is inside it, else unchanged.
-function M.relative(p: string, cwd: string): string
-	if string.sub(p, 1, #cwd + 1) == cwd .. "/" then
+-- `p` relative to `cwd` when it is inside it, else unchanged (always, when
+-- `cwd` is nil).
+function M.relative(p: string, cwd: string?): string
+	if cwd ~= nil and string.sub(p, 1, #cwd + 1) == cwd .. "/" then
 		return string.sub(p, #cwd + 2)
 	end
 	return p
 end
 
--- What to put after `qf <id> collect`: every file, relative to `cwd`, sorted
--- and without repeats. Names a terminal would act on (control characters) are
--- dropped, since the command is typed into a pane.
-function M.collect_targets(files: { string }, cwd: string): { string }
+-- What to put after `qf <id> collect`: every file, relative to `cwd` (full
+-- paths when it is nil), sorted and without repeats. Names a terminal would
+-- act on (control characters) are dropped, since the command is typed into a
+-- pane.
+function M.collect_targets(files: { string }, cwd: string?): { string }
 	local seen: { [string]: boolean } = {}
 	local out = {}
 	for _, f in files do

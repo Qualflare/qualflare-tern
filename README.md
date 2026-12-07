@@ -12,7 +12,7 @@ Both halves are included: `host.luau` runs in Tern's session daemon, `window.lua
 
 ## What it does
 
-**Upload prompt after tests.** When a test command finishes in a Qualflare project and has written new reports to `qualflare-results/` or `.qualflare/results/`, Tern types `qf <identifier> collect <reports>` at your prompt. Press Enter to upload, or clear it. Nothing runs on its own. A test run that writes no report file (a plain `go test ./...`) doesn't trigger it; use a Qualflare reporter, `--junitxml`, or Playwright's JSON reporter.
+**Upload prompt after tests.** When a test command finishes in a Qualflare project and has written new reports to `qualflare-results/` or `.qualflare/results/`, at the project's root or in one of its packages, Tern types `qf <identifier> collect <reports>` at your prompt, with the identifier of the package that holds them. Press Enter to upload, or clear it. Nothing runs on its own. After a `cd` in the command (`cd packages/web && npm test`) the paths are typed in full. New reports in more than one package (`pnpm -r test`) are not typed; a toast names the packages. A test run that writes no report file (a plain `go test ./...`) doesn't trigger it; use a Qualflare reporter, `--junitxml`, or Playwright's JSON reporter.
 
 **Native `qf` output.**
 - `qf <id> collect …` shows a result card: uploaded, not logged in, plan limit, retry. It also shows skipped attachments and an *Open launches* button.
@@ -57,7 +57,7 @@ Settings live in the plugin's `kv.json` (`<state>/plugin-data/qualflare/`):
 | `app_url` | `https://app.qualflare.com` | The website the plugin opens, when you use another Qualflare (`https://stage.example.com`). While it is unset or not an http(s) URL and `QF_API_URL` points elsewhere, the first website open says so |
 | `auto_prompt` | `true` | The upload prompt after test runs |
 | `qf_path` | searched (see below) | The `qf` executable |
-| `report_dirs` | `[]` | More report folders to watch, relative to the package |
+| `report_dirs` | `[]` | More report folders to watch, relative to each package |
 | `slugs` | `{}` | Dashboard slug per `qf` identifier, when they differ (`{"web": "acme-web"}`) |
 | `route_links` | `true` | Open website launch links clicked in terminals in the Qualflare pane |
 

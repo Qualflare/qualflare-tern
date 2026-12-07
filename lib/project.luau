@@ -89,6 +89,19 @@ function M.parse_packages(text: string): { Package }
 	return out
 end
 
+-- The package whose folder holds `rel`, a path relative to the project root
+-- ("" for the root itself): the one with the longest path containing it.
+local function deepest(packages: { Package }, rel: string): Package?
+	local best: Package? = nil
+	for _, p in packages do
+		local inside = p.path == "" or rel == p.path or string.sub(rel, 1, #p.path + 1) == p.path .. "/"
+		if inside and (best == nil or #p.path > #(best :: Package).path) then
+			best = p
+		end
+	end
+	return best
+end
+
 -- Walks up from `cwd` to the nearest directory with `.qualflare/test-state.md`.
 -- The walk ends at the Git root (after reading its own test-state.md) and on
 -- reaching $HOME, whose test-state.md is never read: neither belongs to a project
@@ -115,22 +128,26 @@ function M.find(cwd: string): Project?
 			end
 			-- The package whose path is the longest prefix of cwd.
 			local rel = if cwd == dir then "" else string.sub(cwd, #dir + 2)
-			local best: Package? = nil
-			for _, p in packages do
-				local inside = p.path == "" or rel == p.path or string.sub(rel, 1, #p.path + 1) == p.path .. "/"
-				if inside and (best == nil or #p.path > #best.path) then
-					best = p
-				end
-			end
-			if best == nil then
-				best = packages[1]
-			end
-			return { root = dir, package = best :: Package, packages = packages }
+			local best = deepest(packages, rel) or packages[1]
+			return { root = dir, package = best, packages = packages }
 		end
 		if dir == "/" or tern.fs.exists(dir .. "/.git") then
 			break
 		end
 		dir = parent(dir)
+	end
+	return nil
+end
+
+-- The package of `proj` whose folder holds `path` (absolute); nil when
+-- `path` is outside the project or in no package's folder.
+function M.package_of(proj: Project, path: string): Package?
+	local root = proj.root
+	local prefix = if root == "/" then "/" else root .. "/"
+	if path == root then
+		return deepest(proj.packages, "")
+	elseif string.sub(path, 1, #prefix) == prefix then
+		return deepest(proj.packages, string.sub(path, #prefix + 1))
 	end
 	return nil
 end

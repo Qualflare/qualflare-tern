@@ -55,10 +55,11 @@ function M.find(dirs: { string }, marker: string?, cb: (files: { string }, cx: W
 	end)
 end
 
--- `qf <identifier> collect <files>` with the files relative to `cwd`, or nil
--- when none can be typed; then how many files it names and how many names
--- `detect.collect_targets` refused (each counted once).
-function M.command(identifier: string, files: { string }, cwd: string): (string?, number, number)
+-- `qf <identifier> collect <files>` with the files relative to `cwd` (full
+-- paths when it is nil), or nil when none can be typed; then how many files
+-- it names and how many names `detect.collect_targets` refused (each counted
+-- once).
+function M.command(identifier: string, files: { string }, cwd: string?): (string?, number, number)
 	local targets = detect.collect_targets(files, cwd)
 	local unusual: { [string]: boolean } = {}
 	local dropped = 0
