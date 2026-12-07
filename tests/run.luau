@@ -1125,6 +1125,65 @@ test("review2: switching project drops the old project's clusters and mark", fun
 	S.flush()
 end)
 
+local PAGE_ONE = '{"items":[{"seq":43,"status":"failed","failedCount":8,"totalCount":120}],"paging":{"page":1,"pages":2}}'
+local PAGE_TWO = '{"items":[{"seq":42,"status":"passed"}],"paging":{"page":2,"pages":2}}'
+
+local function paged_demo_app()
+	plain_projects()
+	S.process["/bin/qf demo-app launches list"] = { status = 0, stdout = PAGE_ONE, stderr = "", timed_out = false }
+	S.process["/bin/qf demo-app launches list --page 2"] = { status = 0, stdout = PAGE_TWO, stderr = "", timed_out = false }
+	S.process[CLUSTERS_CMD] = { status = 0, stdout = CLUSTERS, stderr = "", timed_out = false }
+end
+
+test("show more while clusters are in flight keeps the clusters", function()
+	paged_demo_app()
+	local B = S.blocks.launches
+	local cx = S.block_cx(84, nil)
+	S.defer = true
+	local s = B.init(cx, { "demo-app" }, nil)
+	S.flush() -- the list answers; the clusters call goes out
+	eq(ran(CLUSTERS_CMD), 1)
+	B.event(s, { ev = "action", act = "more" }, cx)
+	S.flush()
+	assert(s.clusters ~= nil and #s.clusters == 1, "the clusters answer is kept")
+	eq(#s.launches, 2)
+	eq(s.loading, false)
+end)
+
+test("a refresh drops an in-flight page answer", function()
+	paged_demo_app()
+	local B = S.blocks.launches
+	local cx = S.block_cx(85, nil)
+	S.defer = true
+	local s = B.init(cx, { "demo-app" }, nil)
+	S.flush()
+	eq(#s.launches, 1)
+	B.event(s, { ev = "action", act = "more" }, cx)
+	eq(ran("/bin/qf demo-app launches list --page 2"), 1)
+	B.key(s, { name = "r", ctrl = false, alt = false, shift = false, meta = false }, cx)
+	eq(ran("/bin/qf demo-app launches list"), 2, "R refreshes while the page is in flight")
+	S.flush()
+	eq(#s.launches, 1)
+	eq(s.launches[1].seq, 43)
+	eq(s.loading, false)
+end)
+
+test("a project switch drops a late clusters answer", function()
+	paged_demo_app()
+	local B = S.blocks.launches
+	local cx = S.block_cx(86, nil)
+	S.defer = true
+	local s = B.init(cx, { "demo-app" }, nil)
+	S.flush() -- the clusters call goes out
+	eq(ran(CLUSTERS_CMD), 1)
+	B.key(s, key("p"), cx)
+	B.key(s, key("down"), cx)
+	B.key(s, key("enter"), cx)
+	eq(s.identifier, "web")
+	S.flush()
+	eq(s.clusters, nil)
+end)
+
 test("polish: a newest run marked failed without counts still fetches clusters", function()
 	plain_projects()
 	S.process["/bin/qf bare launches list"] = { status = 0, stdout = '{"items":[{"seq":3,"status":"failed","totalCount":0}],"paging":{}}', stderr = "", timed_out = false }

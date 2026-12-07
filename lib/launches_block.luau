@@ -31,8 +31,11 @@ type BlockState = {
 	cwd: string?,
 	root: string?,
 	timer: TimerHandle?,
-	-- bumped per qf list request; older answers are dropped
-	req: number,
+	-- one counter per resource, bumped per request; older answers are dropped.
+	-- `list_req` page 1 (refresh), `page_req` Show more, `clusters_req` clusters.
+	list_req: number,
+	page_req: number,
+	clusters_req: number,
 	clusters: { any }?,
 	fresh: number?,
 	-- an upload from a terminal whose launch hasn't been picked out yet:
@@ -148,13 +151,16 @@ end
 local function load_clusters(s: BlockState, cx: BlockCx)
 	local id = s.identifier
 	local launches = s.launches
+	-- bumped before the check, so a list that no longer needs clusters also
+	-- drops an older answer still in flight
+	s.clusters_req += 1
+	local req = s.clusters_req
 	if id == nil or launches == nil or #launches == 0 or not views.failing(launches[1]) then
 		s.clusters = nil
 		return
 	end
-	local req = s.req
 	qf.read({ id :: string, "clusters", "list", "--sort-by", "lastSeenAt", "--sort-desc" }, s.cwd, function(r)
-		if s.identifier ~= id or s.req ~= req then
+		if s.identifier ~= id or s.clusters_req ~= req then
 			return
 		end
 		local items = if r.ok then views.items(r.data) else nil
@@ -215,10 +221,12 @@ function refresh(s: BlockState, cx: BlockCx)
 		return
 	end
 	s.loading = true
-	s.req += 1
-	local req = s.req
+	s.list_req += 1
+	-- a refresh replaces the list, so a Show more answer in flight is dropped
+	s.page_req += 1
+	local req = s.list_req
 	qf.read({ id, "launches", "list" }, s.cwd, function(r)
-		if s.identifier ~= id or s.req ~= req then
+		if s.identifier ~= id or s.list_req ~= req then
 			return -- the project changed, or a newer request went out
 		end
 		s.loading = false
@@ -267,10 +275,10 @@ local function load_more(s: BlockState, cx: BlockCx)
 		return
 	end
 	s.loading = true
-	s.req += 1
-	local req = s.req
+	s.page_req += 1
+	local req = s.page_req
 	qf.read({ id, "launches", "list", "--page", tostring(s.page + 1) }, s.cwd, function(r)
-		if s.identifier ~= id or s.req ~= req then
+		if s.identifier ~= id or s.page_req ~= req then
 			return
 		end
 		s.loading = false
@@ -339,6 +347,7 @@ local function set_project(s: BlockState, cx: BlockCx, id: string)
 	s.page = 1
 	s.refreshed = nil
 	s.clusters = nil
+	s.clusters_req += 1 -- the old project's clusters answer is dropped
 	s.fresh = nil
 	s.upload = nil
 	refresh(s, cx)
@@ -399,7 +408,9 @@ local BLOCK: BlockDef<BlockState> = {
 			now = os.time(),
 			menu_open = false,
 			cwd = cx.cwd,
-			req = 0,
+			list_req = 0,
+			page_req = 0,
+			clusters_req = 0,
 		}
 		local proj = if cx.cwd then project.find(cx.cwd :: string) else nil
 		if type(saved) == "table" then
