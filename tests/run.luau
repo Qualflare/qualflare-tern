@@ -2407,6 +2407,103 @@ test("polish: the Dashboard button has its own icon", function()
 end)
 
 ---------------------------------------------------------------------------
+-- the website origin (app_url) and the QF_API_URL warning
+---------------------------------------------------------------------------
+
+test("views.app: default, configured, trimmed, invalid", function()
+	eq(views.app(), "https://app.qualflare.com")
+	S.kv.app_url = "https://stage.example.com//"
+	eq(views.app(), "https://stage.example.com")
+	S.kv.app_url = "http://localhost:5173"
+	eq(views.app(), "http://localhost:5173")
+	for _, bad in { "javascript:x", "http://", "https:///", 42 } :: { any } do
+		S.kv.app_url = bad
+		eq(views.app(), "https://app.qualflare.com", `app_url {tostring(bad)}`)
+	end
+end)
+
+test("views URLs honour app_url", function()
+	S.kv.app_url = "https://stage.example.com"
+	eq(views.launch_url("demo-app", 3), "https://stage.example.com/project/demo-app/launches?p=launch&p.seq=3")
+	eq(views.overview_url("demo-app"), "https://stage.example.com/project/demo-app")
+	eq(views.project_url("demo-app", "launches"), "https://stage.example.com/project/demo-app/launches")
+	eq(views.cluster_url("demo-app", 7), "https://stage.example.com/project/demo-app/clusters/7")
+	eq(views.defect_url("demo-app", 2), "https://stage.example.com/project/demo-app/defects?p=defect&p.seq=2")
+end)
+
+test("links.launch_from_url accepts the configured origin and the default", function()
+	S.kv.app_url = "https://stage.example.com"
+	local l = links.launch_from_url("https://stage.example.com/project/acme-web/launches?p=launch&p.seq=5") :: any
+	eq(l.slug, "acme-web")
+	eq(l.seq, 5)
+	local d = links.launch_from_url("https://app.qualflare.com/project/acme-web/launches?p=launch&p.seq=6") :: any
+	eq(d.slug, "acme-web")
+	eq(d.seq, 6)
+	eq(links.launch_from_url("https://other.example.com/project/acme-web/launches?p=launch&p.seq=7"), nil)
+end)
+
+test("views.open works for a window context", function()
+	S.files["/w/repo/.qualflare/test-state.md"] = STATE
+	S.panes = { { pane = 3, cwd = "/w/repo", title = "" } }
+	-- a spy proves the command goes through views.open, not a bare cx:open
+	local real = views.open
+	local calls = 0
+	views.open = function(cx, url)
+		calls += 1
+		return real(cx, url)
+	end
+	local ok, err = pcall(S.commands.dashboard.run, S.window_cx(3))
+	views.open = real
+	assert(ok, err)
+	eq(calls, 1)
+	eq(S.opened[1], "https://app.qualflare.com/project/demo-app/launches")
+	eq(#S.toasts, 0)
+end)
+
+-- The warning flag lives in the views module for the whole run, and these
+-- three tests must keep this order: the two quiet tests come before `warns
+-- once`, whose toast proves neither of them used the flag up. Any test that
+-- opens a website with QF_API_URL set must also come after them.
+test("bridge links do not warn", function()
+	S.env.QF_API_URL = "https://api.stage.example.com"
+	plain_projects()
+	local L = S.blocks.launches
+	local lcx = S.block_cx(110, nil)
+	local ls = L.init(lcx, { "demo-app" }, nil)
+	L.event(ls, { ev = "action", act = "dashboard" }, lcx)
+	eq(S.opened[#S.opened], "qualflare-tern:dashboard?id=demo-app")
+	S.panes = { { pane = 3, kind = "plugin", cwd = "", title = "", block = "qualflare.launches" } }
+	local wcx = S.window_cx(3)
+	eq(S.routes[1]({ url = "qualflare-tern:dashboard?id=demo-app", pane = 3, mods = {} }, wcx).handled, true)
+	eq(wcx.blocks[1][1], "qualflare.dashboard")
+	eq(#S.toasts, 0)
+end)
+
+test("views.open stays quiet when app_url is set or the endpoint is the default", function()
+	S.env.QF_API_URL = "https://api.stage.example.com"
+	S.kv.app_url = "https://stage.example.com"
+	views.open(S.effect_cx(), views.overview_url("demo-app"))
+	eq(#S.toasts, 0, "app_url set")
+	S.kv.app_url = nil
+	S.env.QF_API_URL = "https://api.qualflare.com/"
+	views.open(S.effect_cx(), views.overview_url("demo-app"))
+	eq(#S.toasts, 0, "the default endpoint")
+	eq(#S.opened, 2)
+end)
+
+test("views.open warns once when QF_API_URL is not production", function()
+	S.env.QF_API_URL = "https://api.stage.example.com"
+	views.open(S.effect_cx(), "https://app.qualflare.com/project/demo-app")
+	views.open(S.effect_cx(), "https://app.qualflare.com/project/web")
+	eq(#S.toasts, 1)
+	eq(S.toasts[1][1], "info")
+	eq(S.toasts[1][2], "QF_API_URL points at https://api.stage.example.com, but the website opens on https://app.qualflare.com")
+	eq(S.toasts[1][3], "Set app_url in the plugin settings if that is wrong.")
+	eq(S.opened[1], "https://app.qualflare.com/project/demo-app")
+	eq(S.opened[2], "https://app.qualflare.com/project/web")
+end)
+
+---------------------------------------------------------------------------
 -- contract: qf's own fixtures (tests/fixtures/contract, copied from qualflare-cli)
 ---------------------------------------------------------------------------
 

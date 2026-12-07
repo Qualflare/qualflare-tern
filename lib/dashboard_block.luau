@@ -173,7 +173,7 @@ local BLOCK: BlockDef<DashBlock> = {
 			elseif act == "refresh" or act == "retry" then
 				dash_refresh(s, cx)
 			elseif act == "open" and id then
-				cx:open(views.own(views.overview_url(id :: string)))
+				views.open(cx, views.own(views.overview_url(id :: string)))
 			elseif act == "launches" and id then
 				cx:open(links.bridge("launches", { id = id :: string }))
 			end
@@ -201,7 +201,7 @@ local BLOCK: BlockDef<DashBlock> = {
 		elseif n == "l" and id then
 			cx:open(links.bridge("launches", { id = id :: string }))
 		elseif n == "enter" and id then
-			cx:open(views.own(views.overview_url(id :: string)))
+			views.open(cx, views.own(views.overview_url(id :: string)))
 		else
 			return false
 		end

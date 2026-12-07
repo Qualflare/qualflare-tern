@@ -54,6 +54,7 @@ Settings live in the plugin's `kv.json` (`<state>/plugin-data/qualflare/`):
 
 | Key | Default | Meaning |
 |---|---|---|
+| `app_url` | `https://app.qualflare.com` | The website the plugin opens, when you use another Qualflare (`https://stage.example.com`). While it is unset and `QF_API_URL` points elsewhere, the first website open says so |
 | `auto_prompt` | `true` | The upload prompt after test runs |
 | `qf_path` | searched (see below) | The `qf` executable |
 | `report_dirs` | `[]` | More report folders to watch, relative to the package |

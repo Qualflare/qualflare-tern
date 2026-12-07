@@ -222,7 +222,7 @@ tern.command({
 		if proj == nil then
 			return no_project(cx)
 		end
-		cx:open(views.project_url((proj :: project.Project).package.identifier, "launches"))
+		views.open(cx, views.project_url((proj :: project.Project).package.identifier, "launches"))
 	end,
 })
 

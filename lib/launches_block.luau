@@ -364,7 +364,7 @@ local function open_selected(s: BlockState, cx: BlockCx, seq: number?)
 	local id = s.identifier
 	local target = seq or selected_seq(s)
 	if id and target then
-		cx:open(views.own(views.launch_url(id :: string, target)))
+		views.open(cx, views.own(views.launch_url(id :: string, target)))
 	end
 end
 
@@ -457,7 +457,7 @@ local BLOCK: BlockDef<BlockState> = {
 			s.selected = launch_seq(ev.item)
 			open_selected(s, cx, s.selected)
 		elseif ev.ev == "activate" and cluster_id(ev.item) and s.identifier then
-			cx:open(views.own(views.cluster_url(s.identifier :: string, cluster_id(ev.item))))
+			views.open(cx, views.own(views.cluster_url(s.identifier :: string, cluster_id(ev.item))))
 		elseif ev.ev == "action" then
 			local act = ev.act
 			if act == "open" then
@@ -474,7 +474,7 @@ local BLOCK: BlockDef<BlockState> = {
 			elseif act == "dashboard" and s.identifier then
 				cx:open(links.bridge("dashboard", { id = s.identifier :: string }))
 			elseif cluster_id(act) and s.identifier then
-				cx:open(views.own(views.cluster_url(s.identifier :: string, cluster_id(act))))
+				views.open(cx, views.own(views.cluster_url(s.identifier :: string, cluster_id(act))))
 			end
 		end
 	end,

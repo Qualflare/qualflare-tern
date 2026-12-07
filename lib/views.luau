@@ -5,7 +5,49 @@
 local ui = tern.ui
 local M = {}
 
-local APP = "https://app.qualflare.com"
+local DEFAULT_APP = "https://app.qualflare.com"
+M.DEFAULT_APP = DEFAULT_APP
+local DEFAULT_API = "https://api.qualflare.com"
+
+-- The website's origin: the `app_url` setting when it is an http(s) URL with
+-- a host, trailing slashes removed; else the production website.
+function M.app(): string
+	local v = tern.kv.get("app_url")
+	if type(v) == "string" then
+		local url = string.gsub(v, "/+$", "")
+		for _, prefix in { "https://", "http://" } do
+			if string.sub(url, 1, #prefix) == prefix and #url > #prefix then
+				return url
+			end
+		end
+	end
+	return DEFAULT_APP
+end
+
+-- Whether this VM already said that QF_API_URL and the website differ (host
+-- and window are separate VMs, so each says it at most once).
+local warned = false
+
+-- Opens a website URL. While QF_API_URL names another endpoint than
+-- production and app_url is unset, the first open in this VM first says the
+-- website may be the wrong one. The plugin's own `qualflare-tern:` links
+-- don't come through here.
+-- `cx` is any: the analyzer can't call a method on `EffectCx | WindowCx`, and
+-- the two calls here (`toast`, and `open` with only a URL) are the same on
+-- both. The typed overloads below are what callers see.
+local function open(cx: any, url: string)
+	local api = tern.getenv("QF_API_URL")
+	if not warned and api ~= nil and api ~= "" and tern.kv.get("app_url") == nil then
+		local trimmed = string.gsub(api, "/+$", "")
+		if trimmed ~= DEFAULT_API then
+			warned = pcall(function()
+				cx:toast("info", `QF_API_URL points at {api}, but the website opens on {M.app()}`, "Set app_url in the plugin settings if that is wrong.")
+			end)
+		end
+	end
+	cx:open(url)
+end
+M.open = open :: ((cx: EffectCx, url: string) -> ()) & ((cx: WindowCx, url: string) -> ())
 
 -- The dashboard slug for a `qf` identifier: the `slugs` setting, else the
 -- identifier itself (the CLI README suggests naming it after the slug).
@@ -18,15 +60,15 @@ function M.slug(identifier: string): string
 end
 
 function M.launch_url(identifier: string, seq: any): string
-	return `{APP}/project/{M.slug(identifier)}/launches?p=launch&p.seq={seq}`
+	return `{M.app()}/project/{M.slug(identifier)}/launches?p=launch&p.seq={seq}`
 end
 
 function M.cluster_url(identifier: string, id: any): string
-	return `{APP}/project/{M.slug(identifier)}/clusters/{id}`
+	return `{M.app()}/project/{M.slug(identifier)}/clusters/{id}`
 end
 
 function M.defect_url(identifier: string, seq: any): string
-	return `{APP}/project/{M.slug(identifier)}/defects?p=defect&p.seq={seq}`
+	return `{M.app()}/project/{M.slug(identifier)}/defects?p=defect&p.seq={seq}`
 end
 
 -- Marks a dashboard URL the plugin itself opens, so the link route lets it
@@ -39,11 +81,11 @@ end
 
 -- The project's home page, where the website's Overview lives.
 function M.overview_url(identifier: string): string
-	return `{APP}/project/{M.slug(identifier)}`
+	return `{M.app()}/project/{M.slug(identifier)}`
 end
 
 function M.project_url(identifier: string, page: string?): string
-	return `{APP}/project/{M.slug(identifier)}/{page or "launches"}`
+	return `{M.app()}/project/{M.slug(identifier)}/{page or "launches"}`
 end
 
 local PANE_TITLES: { [string]: string } = {

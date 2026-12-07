@@ -77,7 +77,7 @@ local COLLECT: LensDef<CollectState> = {
 	end,
 	event = function(s: CollectState, ev: UiEvent, cx: EffectCx)
 		if ev.ev == "action" and ev.act == "open" then
-			cx:open(views.project_url(s.identifier, "launches"))
+			views.open(cx, views.project_url(s.identifier, "launches"))
 		end
 	end,
 }
@@ -141,7 +141,7 @@ local LIST: LensDef<ListState> = {
 	event = function(s: ListState, ev: UiEvent, cx: EffectCx)
 		local url = item_url(s.identifier, ev)
 		if url then
-			cx:open(url)
+			views.open(cx, url)
 		end
 	end,
 }
