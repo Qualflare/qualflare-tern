@@ -11,16 +11,25 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       LUAU_VERSION: "0.749"
       LUAU_LSP_VERSION: "1.70.1"
+      # SHA-256 of luau-ubuntu.zip and luau-lsp-linux-x86_64.zip for the versions
+      # above: the sum of the downloaded asset (`shasum -a 256`), which equals the
+      # `digest` of that asset in GitHub's release API. Change each sum together
+      # with its version.
+      LUAU_SHA256: "f568cabf32f3ab69ce164de023cc0a089027092395b03ac66ec7093570f11bc4"
+      LUAU_LSP_SHA256: "1a2ea1ae4f98f8946cefd970a4b54853e11ab4775e6932faa7f60cf920346567"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install luau and luau-lsp
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSL -o luau.zip "https://github.com/luau-lang/luau/releases/download/${LUAU_VERSION}/luau-ubuntu.zip"
+          echo "${LUAU_SHA256}  luau.zip" | sha256sum -c -
           curl -fsSL -o lsp.zip "https://github.com/JohnnyMorganz/luau-lsp/releases/download/${LUAU_LSP_VERSION}/luau-lsp-linux-x86_64.zip"
+          echo "${LUAU_LSP_SHA256}  lsp.zip" | sha256sum -c -
           unzip -o -q luau.zip -d "$RUNNER_TEMP/bin"
           unzip -o -q lsp.zip -d "$RUNNER_TEMP/bin"
           chmod +x "$RUNNER_TEMP/bin/luau" "$RUNNER_TEMP/bin/luau-lsp"

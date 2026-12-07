@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The plugin's gates, as CI runs them: `scripts/check.sh [analyze|test]`.
-# No argument runs both. Exits non-zero on any analyzer diagnostic or failed test.
+# The plugin's gates, as CI runs them: `scripts/check.sh [analyze|test|workflow]`.
+# No argument runs all three. Exits non-zero on any analyzer diagnostic, failed
+# test or CI workflow rule (tests/check_workflow.py).
 # luau-lsp comes from $LUAU_LSP or PATH; luau from PATH.
 set -euo pipefail
 
@@ -30,15 +31,21 @@ run_tests() {
 	luau "$bundle"
 }
 
+workflow() {
+	python3 tests/check_workflow.py
+}
+
 case "${1:-all}" in
 analyze) analyze ;;
 test) run_tests ;;
+workflow) workflow ;;
 all)
 	analyze
 	run_tests
+	workflow
 	;;
 *)
-	echo "usage: scripts/check.sh [analyze|test]" >&2
+	echo "usage: scripts/check.sh [analyze|test|workflow]" >&2
 	exit 2
 	;;
 esac
