@@ -25,18 +25,11 @@ local function no_project(cx: WindowCx)
 	cx:toast("info", "No Qualflare project here", "Run /qf-init in Claude Code or omp to set one up.")
 end
 
--- The pane title each Qualflare view gives itself for a project (the blocks'
--- `title` in host.luau).
-local VIEW_TITLES: { [string]: string } = {
-	["qualflare.launches"] = "Qualflare · ",
-	["qualflare.dashboard"] = "Qualflare dashboard · ",
-}
-
 -- Opens a Qualflare view of a project, or focuses the pane that already
 -- shows it, so moving between the views doesn't stack panes.
 local function open_view(cx: WindowCx, kind: string, id: string?, opts: BlockOpts?)
 	if id ~= nil then
-		local want = VIEW_TITLES[kind] .. (id :: string)
+		local want = views.pane_title(kind, id)
 		for _, info in cx.session:panes() do
 			if info.kind == "plugin" and info.block == kind and info.title == want then
 				cx.layout:focus(info.pane)

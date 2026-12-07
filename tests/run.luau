@@ -1949,6 +1949,27 @@ test("polish: opening a view a project already has focuses that pane", function(
 	eq(cx.blocks[1][1], "qualflare.dashboard")
 end)
 
+test("views.pane_title matches the block titles", function()
+	eq(views.pane_title("qualflare.launches", "demo-app"), S.blocks.launches.title({ identifier = "demo-app" }))
+	eq(views.pane_title("qualflare.dashboard", "demo-app"), S.blocks.dashboard.title({ identifier = "demo-app" }))
+	eq(views.pane_title("qualflare.launches", nil), "Qualflare")
+	eq(views.pane_title("qualflare.dashboard", nil), "Qualflare dashboard")
+end)
+
+test("open_view focuses the pane whose title pane_title gives", function()
+	S.panes = { { pane = 9, kind = "plugin", cwd = "", title = views.pane_title("qualflare.dashboard", "demo-app"), block = "qualflare.dashboard" } }
+	local cx = S.window_cx(9)
+	S.routes[1]({ url = "qualflare-tern:dashboard?id=demo-app", pane = 9, mods = {} }, cx)
+	eq(S.focused_panes[#S.focused_panes], 9)
+	eq(#cx.blocks, 0, "no second dashboard")
+	-- another project's dashboard is not this one: a new block opens
+	S.panes = { { pane = 9, kind = "plugin", cwd = "", title = "Qualflare dashboard · web", block = "qualflare.dashboard" } }
+	local other = S.window_cx(9)
+	S.routes[1]({ url = "qualflare-tern:dashboard?id=demo-app", pane = 9, mods = {} }, other)
+	eq(other.blocks[1][1], "qualflare.dashboard")
+	eq(#S.focused_panes, 1, "the web dashboard is not focused")
+end)
+
 test("polish: the Dashboard button has its own icon", function()
 	local launches = (tern.json.decode(LAUNCHES) :: any).items
 	local v = tab.view(st({ launches = launches }))

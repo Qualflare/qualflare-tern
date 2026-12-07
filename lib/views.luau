@@ -46,6 +46,18 @@ function M.project_url(identifier: string, page: string?): string
 	return `{APP}/project/{M.slug(identifier)}/{page or "launches"}`
 end
 
+local PANE_TITLES: { [string]: string } = {
+	["qualflare.launches"] = "Qualflare",
+	["qualflare.dashboard"] = "Qualflare dashboard",
+}
+
+-- The title a Qualflare block kind gives its pane for a project. The blocks
+-- use it, and the window finds a project's open view by it.
+function M.pane_title(kind: string, identifier: string?): string
+	local base = PANE_TITLES[kind] or "Qualflare"
+	return if identifier then `{base} · {identifier}` else base
+end
+
 local STATUS_TONE: { [string]: string } = {
 	passed = "success",
 	failed = "error",
