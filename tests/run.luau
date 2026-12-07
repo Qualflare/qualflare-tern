@@ -1105,6 +1105,22 @@ test("launches pane: no project and qf missing shows the install hint", function
 	no(t, "No Qualflare project here")
 end)
 
+test("launches pane: no project and qf projects timing out says why and keeps the list", function()
+	S.kv.known_identifiers = { "demo-app" }
+	S.process["/bin/qf projects"] = { status = -1, stdout = "", stderr = "", timed_out = true }
+	local B = S.blocks.launches
+	local cx = S.block_cx(30, "/nowhere")
+	local s = B.init(cx, {}, nil)
+	local t = S.text(B.view(s, cx).main)
+	has(t, "Timed out")
+	has(t, "qf didn't answer in time")
+	has(t, "Retry")
+	no(t, "exit -1")
+	no(t, "No Qualflare project here")
+	eq(#S.kv.known_identifiers, 1)
+	eq(S.kv.known_identifiers[1], "demo-app")
+end)
+
 test("launches pane: Retry loads the project list again", function()
 	projects_fail()
 	local B = S.blocks.launches
@@ -1675,6 +1691,19 @@ test("qf.lines returns trimmed non-empty lines", function()
 	eq(got.ok, true)
 	eq(#got.lines, 3)
 	eq(got.lines[2], "stage")
+end)
+
+test("qf.lines: a timeout says qf didn't answer in time", function()
+	S.process["/bin/qf projects"] = { status = -1, stdout = "", stderr = "", timed_out = true }
+	local got: any
+	qf.lines({ "projects" }, nil, function(r)
+		got = r
+	end)
+	eq(got.ok, false)
+	eq(got.status, -1)
+	eq(got.err, "qf didn't answer in time")
+	eq(got.stderr, "")
+	eq(#got.lines, 0)
 end)
 
 
