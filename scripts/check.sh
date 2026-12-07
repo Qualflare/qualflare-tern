@@ -16,7 +16,9 @@ analyze() {
 		return 1
 	fi
 	printf '%s\n' "$out"
-	if printf '%s\n' "$out" | grep -v -E '^\[(INFO|WARN)\]' | grep -q -E '\([0-9]+,[0-9]+\): '; then
+	# No `grep -q` and no printf pipe: under pipefail an early exit would SIGPIPE
+	# the writer and turn a match into "no diagnostics" on large output.
+	if grep -v -E '^\[(INFO|WARN)\]' <<<"$out" | grep -E '\([0-9]+,[0-9]+\): ' >/dev/null; then
 		echo "analyze: diagnostics found" >&2
 		return 1
 	fi
