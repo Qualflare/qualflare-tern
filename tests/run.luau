@@ -2493,12 +2493,17 @@ end)
 
 test("views.open warns once when QF_API_URL is not production", function()
 	S.env.QF_API_URL = "https://api.stage.example.com"
+	-- An app_url with no scheme is ignored (the website stays production), so
+	-- it must not silence the warning.
+	S.kv.app_url = "stage.example.com"
 	views.open(S.effect_cx(), "https://app.qualflare.com/project/demo-app")
-	views.open(S.effect_cx(), "https://app.qualflare.com/project/web")
-	eq(#S.toasts, 1)
+	eq(#S.toasts, 1, "an unusable app_url still warns")
 	eq(S.toasts[1][1], "info")
 	eq(S.toasts[1][2], "QF_API_URL points at https://api.stage.example.com, but the website opens on https://app.qualflare.com")
 	eq(S.toasts[1][3], "Set app_url in the plugin settings if that is wrong.")
+	S.kv.app_url = nil
+	views.open(S.effect_cx(), "https://app.qualflare.com/project/web")
+	eq(#S.toasts, 1, "warns once")
 	eq(S.opened[1], "https://app.qualflare.com/project/demo-app")
 	eq(S.opened[2], "https://app.qualflare.com/project/web")
 end)

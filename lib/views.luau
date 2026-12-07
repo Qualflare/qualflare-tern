@@ -9,9 +9,9 @@ local DEFAULT_APP = "https://app.qualflare.com"
 M.DEFAULT_APP = DEFAULT_APP
 local DEFAULT_API = "https://api.qualflare.com"
 
--- The website's origin: the `app_url` setting when it is an http(s) URL with
--- a host, trailing slashes removed; else the production website.
-function M.app(): string
+-- The `app_url` setting when it is an http(s) URL with a host, trailing
+-- slashes removed; else nil (unset, or a value the plugin ignores).
+local function configured_app(): string?
 	local v = tern.kv.get("app_url")
 	if type(v) == "string" then
 		local url = string.gsub(v, "/+$", "")
@@ -21,7 +21,13 @@ function M.app(): string
 			end
 		end
 	end
-	return DEFAULT_APP
+	return nil
+end
+
+-- The website's origin: the usable `app_url` setting, else the production
+-- website.
+function M.app(): string
+	return configured_app() or DEFAULT_APP
 end
 
 -- Whether this VM already said that QF_API_URL and the website differ (host
@@ -29,15 +35,15 @@ end
 local warned = false
 
 -- Opens a website URL. While QF_API_URL names another endpoint than
--- production and app_url is unset, the first open in this VM first says the
--- website may be the wrong one. The plugin's own `qualflare-tern:` links
--- don't come through here.
+-- production and app_url is unset or not a usable http(s) URL, the first
+-- open in this VM first says the website may be the wrong one. The plugin's
+-- own `qualflare-tern:` links don't come through here.
 -- `cx` is any: the analyzer can't call a method on `EffectCx | WindowCx`, and
 -- the two calls here (`toast`, and `open` with only a URL) are the same on
 -- both. The typed overloads below are what callers see.
 local function open(cx: any, url: string)
 	local api = tern.getenv("QF_API_URL")
-	if not warned and api ~= nil and api ~= "" and tern.kv.get("app_url") == nil then
+	if not warned and api ~= nil and api ~= "" and configured_app() == nil then
 		local trimmed = string.gsub(api, "/+$", "")
 		if trimmed ~= DEFAULT_API then
 			warned = pcall(function()
