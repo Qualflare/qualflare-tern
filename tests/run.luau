@@ -145,6 +145,23 @@ test("find stops at a submodule .git file the parent does not list", function()
 	eq(project.find("/w/packages/web/src"), nil)
 end)
 
+test("find: a listed package inside an unlisted submodule root is found", function()
+	S.files["/w/.qualflare/test-state.md"] = [[
+## Packages
+| Path | Identifier |
+|------|------------|
+| libs/shared/a | shared-a |
+]]
+	S.files["/w/.git/HEAD"] = ""
+	S.files["/w/libs/shared/.git"] = "gitdir: ../../.git/modules/shared"
+	local p = project.find("/w/libs/shared/a/src") :: any
+	eq(p and p.root, "/w")
+	eq(p and p.package.identifier, "shared-a")
+	eq((project.find("/w/libs/shared/a") :: any).package.identifier, "shared-a")
+	-- the submodule's own root is in no listed package
+	eq(project.find("/w/libs/shared/src"), nil)
+end)
+
 test("find stops at a real .git directory under a submodule's ancestor", function()
 	S.files["/w/.qualflare/test-state.md"] = STATE
 	S.files["/w/packages/web/.git"] = "gitdir: ../.git/modules/web"

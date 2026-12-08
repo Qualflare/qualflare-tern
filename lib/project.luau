@@ -136,22 +136,18 @@ function M.find(cwd: string): Project?
 				return nil
 			end
 			local base = if dir == "/" then 2 else #dir + 2
+			-- The package whose path is the longest prefix of cwd.
+			local rel = if cwd == dir then "" else string.sub(cwd, base)
+			local found = deepest(packages, rel)
 			if boundary then
+				-- A submodule below this state counts only when the cwd is in a
+				-- package the state lists at the submodule's folder or below it.
 				local sub = string.sub(boundary, base)
-				local listed = false
-				for _, p in packages do
-					if p.path == sub then
-						listed = true
-						break
-					end
-				end
-				if not listed then
+				if not found or not (found.path == sub or string.sub(found.path, 1, #sub + 1) == sub .. "/") then
 					return nil
 				end
 			end
-			-- The package whose path is the longest prefix of cwd.
-			local rel = if cwd == dir then "" else string.sub(cwd, base)
-			local best = deepest(packages, rel) or packages[1]
+			local best = found or packages[1]
 			return { root = dir, package = best, packages = packages }
 		end
 		if dir == "/" or tern.fs.exists(join(dir, ".git/HEAD")) then
