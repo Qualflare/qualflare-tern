@@ -242,6 +242,32 @@ test("qf.is_typable", function()
 	eq(qf.is_typable("a\240\159\145\141.json"), true)
 end)
 
+test("qf.is_typable rejects bidi and format characters", function()
+	local function u(cp: number): string
+		return "a" .. utf8.char(cp) .. ".json"
+	end
+	-- each range's edges are rejected, and the code points just outside are not
+	for _, range in { { 0x200B, 0x200F }, { 0x2028, 0x2029 }, { 0x202A, 0x202E }, { 0x2066, 0x2069 }, { 0xFEFF, 0xFEFF } } do
+		for _, cp in { range[1], range[2] } do
+			eq(qf.is_typable(u(cp)), false, string.format("U+%04X", cp))
+		end
+	end
+	for cp = 0x202A, 0x202E do
+		eq(qf.is_typable(u(cp)), false, string.format("U+%04X", cp))
+	end
+	for cp = 0x2066, 0x2069 do
+		eq(qf.is_typable(u(cp)), false, string.format("U+%04X", cp))
+	end
+	for cp = 0x200B, 0x200F do
+		eq(qf.is_typable(u(cp)), false, string.format("U+%04X", cp))
+	end
+	for _, cp in { 0x200A, 0x2010, 0x2027, 0x202F, 0x2065, 0x206A, 0xFEFE, 0xFF00 } do
+		eq(qf.is_typable(u(cp)), true, string.format("U+%04X", cp))
+	end
+	eq(qf.is_typable("rapport-\195\169t\195\169-\230\151\165\230\156\172.json"), true)
+	eq(qf.is_typable("\226\128\174gnp.json"), false) -- a right-to-left override, raw bytes
+end)
+
 test("qf.quote_path guards a leading dash or equals", function()
 	eq(qf.quote_path("-x.json"), "./-x.json")
 	eq(qf.quote_path("=a"), "./=a")

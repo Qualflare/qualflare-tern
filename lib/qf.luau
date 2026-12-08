@@ -213,9 +213,18 @@ end
 -- False when `s` has a control byte (below 0x20, or 0x7f), a C1 control
 -- (U+0080 to U+009F) or bytes that aren't valid UTF-8: typed into a pane, a
 -- newline would run the command, and an escape or a stray 0x9b (CSI) would
--- drive the terminal.
+-- drive the terminal. Also false for the characters that make a typed line
+-- display differently from what runs: zero-width and direction marks
+-- (U+200B to U+200F), line and paragraph separators (U+2028, U+2029), bidi
+-- embeddings and overrides (U+202A to U+202E), bidi isolates (U+2066 to
+-- U+2069) and the byte order mark (U+FEFF).
 function M.is_typable(s: string): boolean
-	return string.find(s, "[\0-\31\127]") == nil and utf8.len(s) ~= nil and string.find(s, "\194[\128-\159]") == nil
+	return string.find(s, "[\0-\31\127]") == nil
+		and utf8.len(s) ~= nil
+		and string.find(s, "\194[\128-\159]") == nil
+		and string.find(s, "\226\128[\139-\143\168-\174]") == nil -- U+200B-200F, U+2028-202E
+		and string.find(s, "\226\129[\166-\169]") == nil -- U+2066-2069
+		and string.find(s, "\239\187\191") == nil -- U+FEFF
 end
 
 -- Quotes a file argument; a leading `-` or `=` gets `./` so qf can't read it
