@@ -1622,6 +1622,40 @@ test("launches pane: a listed project clears the hint", function()
 	has(t, "8 of 120 failing")
 end)
 
+test("the signed-out copy says to sign in, then press r", function()
+	eq(copy.SIGNED_OUT, "No projects found. Run qf login <identifier> in a terminal, then press r to refresh.")
+end)
+
+local function signed_out_then_in(name: string, block: string, act_or_key: string)
+	test(name, function()
+		S.process["/bin/qf projects"] = { status = 0, stdout = "", stderr = "", timed_out = false }
+		local B = S.blocks[block]
+		local cx = S.block_cx(40, "/nowhere")
+		local s = B.init(cx, {}, nil)
+		local t = S.text(B.view(s, cx).main)
+		has(t, "then press r to refresh.")
+		has(t, "Retry")
+		-- the person runs qf login; qf now answers
+		S.process["/bin/qf projects"] = { status = 0, stdout = "demo-app\n", stderr = "", timed_out = false }
+		S.process["/bin/qf demo-app launches list"] = { status = 0, stdout = LAUNCHES, stderr = "", timed_out = false }
+		S.process["/bin/qf demo-app overview --days 7 --json"] = { status = 0, stdout = "{}", stderr = "", timed_out = false }
+		if act_or_key == "r" then
+			B.key(s, { name = "r", ctrl = false, alt = false, shift = false, meta = false }, cx)
+		else
+			B.event(s, { ev = "action", act = act_or_key }, cx)
+		end
+		eq(s.identifier, "demo-app")
+		eq(s.signed_out, nil)
+		no(S.text(B.view(s, cx).main), "No projects")
+	end)
+end
+signed_out_then_in("launches pane: r on a signed-out pane loads the project list", "launches", "r")
+signed_out_then_in("launches pane: Retry on a signed-out pane loads the project list", "launches", "retry")
+signed_out_then_in("launches pane: Refresh action on a signed-out pane loads the project list", "launches", "refresh")
+signed_out_then_in("dashboard: r on a signed-out pane loads the project list", "dashboard", "r")
+signed_out_then_in("dashboard: Retry on a signed-out pane loads the project list", "dashboard", "retry")
+signed_out_then_in("dashboard: Refresh action on a signed-out pane loads the project list", "dashboard", "refresh")
+
 local function projects_fail()
 	S.process["/bin/qf projects"] = { status = 7, stdout = "", stderr = "Error: x", timed_out = false }
 end

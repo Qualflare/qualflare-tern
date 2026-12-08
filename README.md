@@ -24,7 +24,7 @@ Both halves are included: `host.luau` runs in Tern's session daemon, `window.lua
 - the recent launches and, for the selected one, Qualflare's AI summary (risk, failing areas, recommendations);
 - when the latest run failed, *Where to look*: up to three failure clusters seen since that run started.
 
-*Open on website* shows the launch's test results on the website. *Fix with omp* starts omp on a failed launch; it needs the Qualflare plugin in omp, installed with `omp plugin marketplace add Qualflare/qualflare-ai`, then `omp plugin install qualflare@qualflare`. *Upload* types `qf <id> collect …` into a terminal of the project. A menu at the top switches between the projects you're logged in to (`qf projects`). With no projects, the pane shows qf's own line (not signed in: run `qf login <identifier>`). The pane refreshes every minute, and at once when `qf <id> collect` finishes in any terminal, selecting the new launch and marking it *new*.
+*Open on website* shows the launch's test results on the website. *Fix with omp* starts omp on a failed launch; it needs the Qualflare plugin in omp, installed with `omp plugin marketplace add Qualflare/qualflare-ai`, then `omp plugin install qualflare@qualflare`. *Upload* types `qf <id> collect …` into a terminal of the project. A menu at the top switches between the projects you're logged in to (`qf projects`). With no projects, the pane shows qf's own line (not signed in: run `qf login <identifier>`, then press `r` or *Retry* to load the list). The pane refreshes every minute, and at once when `qf <id> collect` finishes in any terminal, selecting the new launch and marking it *new*.
 
 Keys: `↑`/`↓` select, `⏎` open on website, `r` refresh, `d` dashboard, `u` upload, `p` project.
 

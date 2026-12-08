@@ -167,8 +167,9 @@ local BLOCK: BlockDef<DashBlock> = {
 				dash_set_days(s, cx, 7)
 			elseif act == "days28" then
 				dash_set_days(s, cx, 28)
-			elseif act == "retry" and id == nil then
-				-- the project list failed to load: ask qf again
+			elseif (act == "retry" or act == "refresh") and id == nil then
+				-- no project: the list failed to load, or the person has not
+				-- signed in yet; ask qf again
 				dash_load_picker(s, cx)
 			elseif act == "refresh" or act == "retry" then
 				dash_refresh(s, cx)
@@ -194,7 +195,11 @@ local BLOCK: BlockDef<DashBlock> = {
 		if n == "w" then
 			dash_set_days(s, cx, if s.days == 7 then 28 else 7)
 		elseif n == "r" then
-			dash_refresh(s, cx)
+			if id == nil then
+				dash_load_picker(s, cx)
+			else
+				dash_refresh(s, cx)
+			end
 		elseif n == "p" then
 			s.menu_open = true
 			s.menu_active = s.identifier

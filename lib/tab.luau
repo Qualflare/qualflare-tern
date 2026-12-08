@@ -335,7 +335,9 @@ function M.view(s: TabState): BlockView
 			icon = "folder",
 			title = "No Qualflare project here",
 			text = copy.set_up_text(s.signed_out),
-		}))
+		}, if s.signed_out then {
+			ui.button("Retry", { key = "retry", icon = "repeat", actions = { click = "retry" } }),
+		} else nil))
 	elseif s.error ~= nil and (id == nil or launches == nil or #(launches :: { any }) == 0) then
 		-- With no project, the error is the project list's (`qf projects`).
 		local status = s.status or 1

@@ -463,8 +463,9 @@ local BLOCK: BlockDef<BlockState> = {
 			local act = ev.act
 			if act == "open" then
 				open_selected(s, cx, nil)
-			elseif act == "retry" and s.identifier == nil then
-				-- the project list failed to load: ask qf again
+			elseif (act == "retry" or act == "refresh") and s.identifier == nil then
+				-- no project: the list failed to load, or the person has not
+				-- signed in yet; ask qf again
 				load_picker(s, cx)
 			elseif act == "refresh" or act == "retry" then
 				refresh(s, cx)
@@ -492,7 +493,11 @@ local BLOCK: BlockDef<BlockState> = {
 		end
 		local n = key.name
 		if n == "r" then
-			refresh(s, cx)
+			if s.identifier == nil then
+				load_picker(s, cx)
+			else
+				refresh(s, cx)
+			end
 		elseif n == "u" then
 			hand_off(s, cx, "upload")
 		elseif n == "d" and s.identifier then

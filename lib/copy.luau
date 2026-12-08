@@ -9,7 +9,7 @@ M.SET_UP_HINT = "Run /qf-init in your coding agent (Claude Code, Codex, OpenCode
 
 -- The pane's empty-state line when `qf projects` answered with no project
 -- and printed no line of its own that says so (likely signed out).
-M.SIGNED_OUT = "No projects found. Run qf login <identifier> in a terminal to sign in."
+M.SIGNED_OUT = "No projects found. Run qf login <identifier> in a terminal, then press r to refresh."
 
 -- The empty state's text: why the list is empty (`signed_out`, set by the
 -- picker), if known, then the set-up hint.

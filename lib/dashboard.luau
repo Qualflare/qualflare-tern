@@ -206,7 +206,9 @@ function M.view(s: DashState): BlockView
 			icon = "folder",
 			title = "No Qualflare project here",
 			text = copy.set_up_text(s.signed_out),
-		}))
+		}, if s.signed_out then {
+			ui.button("Retry", { key = "retry", icon = "repeat", actions = { click = "retry" } }),
+		} else nil))
 	elseif s.outdated then
 		table.insert(parts, empty({
 			icon = "push",
