@@ -5,16 +5,45 @@ The Luau CLI gives each required module read-only globals and has no file
 I/O, so tests can't hand modules a fake `tern` global. This wraps every
 source file in a function inside one chunk where `tern` is a shared local,
 with a small `require` that resolves "./x" and "../x" like Tern does.
+`require("./fixtures")` from a test returns every file under tests/fixtures/
+as text, keyed by its path below that folder ("contract/overview.json").
 
 Usage: python3 tests/bundle.py OUT.luau && luau OUT.luau
 """
 import pathlib
+import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SOURCES = ["host.luau", "window.luau", *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "lib").glob("*.luau")),
            *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "tests").glob("*.luau"))]
 ENTRY = "tests/run"
+FIXTURES = ROOT / "tests" / "fixtures"
+# The rewrite below must leave no `export type` (a syntax error inside the
+# bundle's functions), and its `--!strict` replace is only right when line 1
+# is the one place the marker appears.
+LEFTOVER_EXPORT = re.compile(r"^[ \t]*export[ \t]+type\b", re.MULTILINE)
+
+
+def long_string(text: str) -> str:
+    """A Luau long-bracket string holding `text` exactly."""
+    level = 0
+    while True:
+        close = "]" + "=" * level + "]"
+        # The first closer in text + close must be the one we append.
+        if (text + close).find(close) == len(text):
+            # A newline right after the opening bracket is dropped by Luau,
+            # so add one: a fixture that starts with a newline keeps it.
+            return "[" + "=" * level + "[\n" + text + close
+        level += 1
+
+
+def fixtures_module() -> str:
+    rows = []
+    for path in sorted(p for p in FIXTURES.rglob("*") if p.is_file()):
+        rel = path.relative_to(FIXTURES).as_posix()
+        rows.append(f"  [{rel!r}] = {long_string(path.read_text())},")
+    return "__mods['tests/fixtures'] = function(require)\nreturn {\n" + "\n".join(rows) + "\n}\nend"
 
 
 def main() -> None:
@@ -48,9 +77,14 @@ def main() -> None:
     for rel in SOURCES:
         key = rel[: -len(".luau")]
         src = (ROOT / rel).read_text()
+        if "--!strict" in src.partition("\n")[2]:
+            sys.exit(f"bundle.py: {rel}: `--!strict` appears after line 1")
         # `--!strict` must be the first line of a file; inside the bundle it is just a comment.
         src = src.replace("--!strict", "-- (strict)", 1).replace("\nexport type ", "\ntype ")
+        if LEFTOVER_EXPORT.search(src):
+            sys.exit(f"bundle.py: {rel}: an `export type` survived the rewrite")
         parts.append(f"__mods[{key!r}] = function(require)\n{src}\nend")
+    parts.append(fixtures_module())
     parts.append(f"__load({ENTRY!r})")
     out.write_text("\n".join(parts) + "\n")
 

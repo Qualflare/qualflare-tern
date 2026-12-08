@@ -1,10 +1,12 @@
 --!strict
 -- Window half: palette commands, Carly exports, and the omp hand-off.
 
+local copy = require("./lib/copy")
 local detect = require("./lib/detect")
 local links = require("./lib/links")
 local project = require("./lib/project")
 local qf = require("./lib/qf")
+local reports = require("./lib/reports")
 local views = require("./lib/views")
 
 -- The project of the focused pane, if it has one.
@@ -22,21 +24,14 @@ local function focused_project(cx: WindowCx): (project.Project?, number?, string
 end
 
 local function no_project(cx: WindowCx)
-	cx:toast("info", "No Qualflare project here", "Run /qf-init in Claude Code or omp to set one up.")
+	cx:toast("info", "No Qualflare project here", copy.SET_UP_TOAST)
 end
-
--- The pane title each Qualflare view gives itself for a project (the blocks'
--- `title` in host.luau).
-local VIEW_TITLES: { [string]: string } = {
-	["qualflare.launches"] = "Qualflare · ",
-	["qualflare.dashboard"] = "Qualflare dashboard · ",
-}
 
 -- Opens a Qualflare view of a project, or focuses the pane that already
 -- shows it, so moving between the views doesn't stack panes.
 local function open_view(cx: WindowCx, kind: string, id: string?, opts: BlockOpts?)
 	if id ~= nil then
-		local want = VIEW_TITLES[kind] .. (id :: string)
+		local want = views.pane_title(kind, id)
 		for _, info in cx.session:panes() do
 			if info.kind == "plugin" and info.block == kind and info.title == want then
 				cx.layout:focus(info.pane)
@@ -119,40 +114,90 @@ local function terminal_in(cx: WindowCx, root: string, near: number?): (number?,
 	return nil, nil
 end
 
--- Types `qf <identifier> collect <report folder>` into a terminal of the
--- project at `root` (the given pane, else one `terminal_in` finds). Typed,
+-- Types `qf <identifier> collect <report files>` into a terminal of the
+-- project at `root`: the given pane when it is a terminal at its prompt, else
+-- one `terminal_in` finds. Only reports newer than the project's last test run
+-- when there are any, else all of them. With `only` (an identifier), only that
+-- package's reports under it; without, one command per package that holds
+-- reports, a file in no package's folder counting for `identifier`. Typed,
 -- not run: the person checks it and presses Enter.
-local function upload_into(cx: WindowCx, identifier: string, root: string, pane: number?, cwd: string?, near: number?)
-	local target, target_cwd = pane, cwd
+local function upload_into(cx: WindowCx, identifier: string, root: string, pane: number?, cwd: string?, near: number?, only: string?)
+	local target: number?, target_cwd: string? = nil, nil
+	if pane ~= nil and cwd ~= nil then
+		local info = cx.session:pane(pane :: number)
+		if info and info.kind == "terminal" and info.at_prompt == true and info.parked ~= true then
+			target, target_cwd = pane, cwd
+		end
+	end
 	local found = false
-	if target == nil or target_cwd == nil then
+	if target == nil then
 		target, target_cwd = terminal_in(cx, root, near)
 		found = true
 	end
 	if target == nil or target_cwd == nil then
-		cx:toast("info", `Open a terminal in {root} to upload`, nil)
+		cx:toast("info", `Open a terminal in {root} at its prompt to upload`, nil)
 		return
 	end
 	local proj = project.find_cached(root)
-	local pkg_path = ""
-	if proj then
-		for _, pkg in (proj :: project.Project).packages do
-			if pkg.identifier == identifier then
-				pkg_path = pkg.path
-			end
-		end
-	end
-	local extra = tern.kv.get("report_dirs")
-	local dirs = detect.report_dirs(root, pkg_path, if type(extra) == "table" then extra else nil)
+	local kv_extra = tern.kv.get("report_dirs")
+	local extra: { string }? = if type(kv_extra) == "table" then kv_extra else nil
+	local dirs: { string } = if proj then reports.dirs(proj :: project.Project, extra, only) else detect.report_dirs(root, { "" }, extra)
 	if #dirs == 0 then
 		cx:toast("info", "No report folder yet", "Run your tests with a Qualflare reporter, or /qf-run.")
 		return
 	end
-	local rel = detect.relative(dirs[1], target_cwd :: string)
-	cx:run(target :: number, `qf {qf.quote(identifier)} collect {qf.quote(rel)}`)
-	if found then
-		cx.layout:focus(target :: number) -- show where the command went
+	local runs = tern.kv.get("last_runs")
+	local marker = if type(runs) == "table" then runs[root] else nil
+	if type(marker) ~= "string" or not tern.fs.exists(marker) then
+		marker = nil
 	end
+	-- `older`: the files aren't limited to the last test run's. `err`: the
+	-- search failed, and a partial list is never typed.
+	local function type_upload(files: { string }, fresh_cx: WindowCx?, older: boolean, err: string?)
+		local wcx = fresh_cx or cx
+		if err ~= nil then
+			wcx:toast("info", err :: string, "Nothing was typed.")
+			return
+		end
+		if #files == 0 then
+			local looked = {}
+			for _, d in dirs do
+				table.insert(looked, detect.relative(d, root))
+			end
+			wcx:toast("info", "No reports found", `Looked in: {table.concat(looked, ", ")}`)
+			return
+		end
+		local groups: { reports.Group } = if proj and only == nil
+			then reports.by_package(proj :: project.Project, files, identifier)
+			else { { identifier = only or identifier, files = files } }
+		local cmd, typed, dropped, n = reports.commands(groups, target_cwd :: string)
+		if cmd == nil then
+			wcx:toast("info", "No uploadable reports", reports.left_out(dropped))
+			return
+		end
+		wcx:run(target :: number, cmd :: string)
+		if found then
+			wcx.layout:focus(target :: number) -- show where the command went
+		end
+		local suffix, left = reports.summary(n, dropped)
+		local sub = if older
+			then "No new reports since your last test run, so this includes older ones."
+			else "Check the list, then press Enter."
+		if left then
+			sub ..= " " .. left
+		end
+		wcx:toast("info", `Typed an upload of {typed} report(s){suffix}`, sub)
+	end
+	reports.find(dirs, marker, function(files: { string }, fresh_cx: WindowCx?, err: string?)
+		-- A search that failed isn't run a second time.
+		if err == nil and #files == 0 and marker ~= nil then
+			reports.find(dirs, nil, function(all: { string }, all_cx: WindowCx?, all_err: string?)
+				type_upload(all, all_cx, true, all_err)
+			end)
+			return
+		end
+		type_upload(files, fresh_cx, false, err)
+	end)
 end
 
 local function fix_in(cx: WindowCx, root: string)
@@ -183,7 +228,7 @@ tern.command({
 		if proj == nil then
 			return no_project(cx)
 		end
-		cx:open(views.project_url((proj :: project.Project).package.identifier, "launches"))
+		views.open(cx, views.project_url((proj :: project.Project).package.identifier, "launches"))
 	end,
 })
 
@@ -233,7 +278,7 @@ local function known_identifiers(cwd: string?): { string }
 	local saved = tern.kv.get("known_identifiers")
 	if type(saved) == "table" then
 		for _, id in saved do
-			if type(id) == "string" then
+			if type(id) == "string" and project.is_identifier(id) then
 				table.insert(list, id)
 			end
 		end
@@ -276,7 +321,7 @@ tern.route.link(function(link: LinkRequest, cx: WindowCx): RouteDecision?
 		local view = VIEW_ACTIONS[action]
 		if view then
 			-- Open the other Qualflare view beside the pane that asked.
-			if from_qualflare and type(id) == "string" and string.match(id, "^[%w][%w%-_%.]*$") then
+			if from_qualflare and type(id) == "string" and project.is_identifier(id :: string) then
 				open_view(cx, view, id :: string, { target = link.pane })
 			end
 			return { handled = true }
@@ -286,7 +331,8 @@ tern.route.link(function(link: LinkRequest, cx: WindowCx): RouteDecision?
 			return { handled = true }
 		end
 		if action == "upload" then
-			upload_into(cx, id :: string, root :: string, nil, nil, link.pane)
+			-- The tab's button names one package: only its reports.
+			upload_into(cx, id :: string, root :: string, nil, nil, link.pane, id :: string)
 		elseif action == "fix" then
 			fix_in(cx, root :: string)
 		end
@@ -318,12 +364,21 @@ end)
 -- Carly: read-only exports and request context
 ---------------------------------------------------------------------------
 
-local function identifier_or_focused(cx: WindowCx, id: string?): string?
-	if type(id) == "string" and id ~= "" then
-		return id
+-- The identifier an export reads: an explicit one only when it is a real
+-- identifier (never a qf command or a flag), else the focused pane's
+-- project. The second value says why there is none.
+local function identifier_or_focused(cx: WindowCx, id: string?): (string?, string?)
+	if id ~= nil and id ~= "" then
+		if type(id) == "string" and project.is_identifier(id) then
+			return id, nil
+		end
+		return nil, "Not a Qualflare identifier: pass one from qf projects, or focus a pane inside a project."
 	end
 	local proj = focused_project(cx)
-	return if proj then proj.package.identifier else nil
+	if proj then
+		return proj.package.identifier, nil
+	end
+	return nil, "No Qualflare project: pass a qf identifier, or focus a pane inside a project."
 end
 
 local function read_export(name: string, sub: string, doc: string)
@@ -331,9 +386,9 @@ local function read_export(name: string, sub: string, doc: string)
 		sig = "(identifier: string?) -> {items: {any}}",
 		doc = doc,
 	}, function(id: string?, cx: WindowCx, call: ExportCall)
-		local ident = identifier_or_focused(cx, id)
+		local ident, why = identifier_or_focused(cx, id)
 		if ident == nil then
-			call:fail("No Qualflare project: pass a qf identifier, or focus a pane inside a project.")
+			call:fail(why :: string)
 			return call:wait(1000)
 		end
 		qf.read({ ident :: string, sub, "list" }, nil, function(r)
@@ -343,7 +398,7 @@ local function read_export(name: string, sub: string, doc: string)
 				call:fail(r.err or "qf failed")
 			end
 		end)
-		return call:wait(25000)
+		return call:wait(35000)
 	end)
 end
 
@@ -369,6 +424,14 @@ tern.carly.context(function(cx: WindowCx): string?
 	end
 	local id = (proj :: project.Project).package.identifier
 	local u = tern.kv.get("last_upload")
-	local last = if type(u) == "table" and u.identifier == id then ` Last upload: {u.label}.` else ""
+	local last = ""
+	-- One line can upload to several projects (`acme-web, demo-app`) and has
+	-- one status, so all of them are named: it may belong to any of them.
+	if type(u) == "table" and type(u.identifier) == "string" then
+		local ids = string.split(u.identifier, ", ")
+		if table.find(ids, id) then
+			last = if #ids == 1 then ` Last upload: {u.label}.` else ` Last upload ({u.identifier}): {u.label}.`
+		end
+	end
 	return `Focused pane is in Qualflare project "{id}" (qf {id} …).{last}`
 end)

@@ -19,8 +19,14 @@ local S = {
 	opened = {} :: { string },
 	runs = {} :: { { string } },
 	panes = {} :: { any },
-	-- argv[1]..argv[n] joined by spaces -> ProcessResult
+	-- argv[1]..argv[n] joined by spaces -> ProcessResult, or a function of
+	-- argv returning one
 	process = {} :: { [string]: any },
+	-- environment variables `tern.getenv` sees; HOME defaults to /home/u
+	env = {} :: { [string]: string },
+	-- `tern.process.run` raises, as when qf isn't installed
+	spawn_fail = false,
+	last_opts = nil :: any,
 	clock = 0,
 }
 
@@ -180,7 +186,7 @@ tern = {
 		return S.clock
 	end,
 	getenv = function(name)
-		return if name == "HOME" then "/home/u" else nil
+		return S.env[name] or (if name == "HOME" then "/home/u" else nil)
 	end,
 	timer = function(_ms, fn)
 		local t = { fn = fn, cancelled = false }
@@ -225,8 +231,13 @@ tern = {
 		end,
 	},
 	process = {
-		run = function(argv, _opts, cb)
+		run = function(argv, opts, cb)
+			if S.spawn_fail then
+				-- what Tern does when the executable can't be started
+				error("no such file or directory: " .. tostring(argv[1]))
+			end
 			table.insert(S.runs, argv)
+			S.last_opts = opts
 			local key = table.concat(argv, " ")
 			local res = S.process[key]
 			if res == nil then
@@ -235,6 +246,9 @@ tern = {
 						res = r
 					end
 				end
+			end
+			if type(res) == "function" then
+				res = res(argv)
 			end
 			local out = res or { status = 1, stdout = "", stderr = "no stub for " .. key, timed_out = false }
 			if S.defer then
@@ -348,6 +362,13 @@ function S.reset()
 	S.defer, S.deferred = false, {}
 	S.writes, S.toasts, S.opened, S.runs = {}, {}, {}, {}
 	S.timers, S.focused_panes = {}, {}
+	-- the baseline every test starts from; a test sets anything else it needs
+	S.kv = { qf_path = "/bin/qf" }
+	S.files, S.panes, S.process, S.env = {}, {}, {}, {}
+	S.spawn_fail, S.last_opts = false, nil
+	-- step past project.find_cached's 15 s window so no test sees another's
+	-- cached project
+	S.clock += 60000
 end
 
 return S

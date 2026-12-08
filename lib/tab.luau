@@ -2,6 +2,7 @@
 -- The Qualflare tab's page: a pure function of the block's state, laid out
 -- as Tern's design guide asks (head row, stats strip, view, key legend).
 
+local copy = require("./copy")
 local qf = require("./qf")
 local views = require("./views")
 
@@ -16,6 +17,8 @@ export type TabState = {
 	more: boolean,
 	error: string?,
 	status: number?,
+	-- why the project list is empty (picker.load)
+	signed_out: string?,
 	loading: boolean,
 	-- the selected launch's `seq`
 	selected: number?,
@@ -327,16 +330,19 @@ function M.view(s: TabState): BlockView
 	local launches = s.launches
 	local id = s.identifier
 
-	if id == nil then
+	if id == nil and s.error == nil then
 		table.insert(parts, empty({
 			icon = "folder",
 			title = "No Qualflare project here",
-			text = "Run /qf-init in Claude Code or omp, or pick a project above.",
-		}))
-	elseif s.error ~= nil and (launches == nil or #(launches :: { any }) == 0) then
-		local label = qf.explain(s.status or 1)
-		local text = if s.status == 3 then `Run qf login {id} in a terminal.` else s.error
-		table.insert(parts, empty({ tone = "error", title = label, text = text }, {
+			text = copy.set_up_text(s.signed_out),
+		}, if s.signed_out then {
+			ui.button("Retry", { key = "retry", icon = "repeat", actions = { click = "retry" } }),
+		} else nil))
+	elseif s.error ~= nil and (id == nil or launches == nil or #(launches :: { any }) == 0) then
+		-- With no project, the error is the project list's (`qf projects`).
+		local status = s.status or 1
+		local label = qf.explain_read(status, if id then "launches" else "the project list")
+		table.insert(parts, empty({ tone = "error", title = label, text = qf.read_error_text(status, s.error, id) }, {
 			ui.button("Retry", { key = "retry", icon = "repeat", actions = { click = "retry" } }),
 		}))
 	elseif launches == nil then

@@ -4,6 +4,7 @@
 -- target, change against the previous window, daily line). A pure function of
 -- the block's state, laid out like the launches pane.
 
+local copy = require("./copy")
 local qf = require("./qf")
 local views = require("./views")
 
@@ -19,6 +20,8 @@ export type DashState = {
 	data: any?,
 	error: string?,
 	status: number?,
+	-- why the project list is empty (picker.load)
+	signed_out: string?,
 	-- `qf` printed something other than JSON: a version without `overview`
 	outdated: boolean,
 	loading: boolean,
@@ -198,12 +201,14 @@ function M.view(s: DashState): BlockView
 	local id = s.identifier
 	local data = s.data
 
-	if id == nil then
+	if id == nil and s.error == nil then
 		table.insert(parts, empty({
 			icon = "folder",
 			title = "No Qualflare project here",
-			text = "Run /qf-init in Claude Code or omp, or pick a project above.",
-		}))
+			text = copy.set_up_text(s.signed_out),
+		}, if s.signed_out then {
+			ui.button("Retry", { key = "retry", icon = "repeat", actions = { click = "retry" } }),
+		} else nil))
 	elseif s.outdated then
 		table.insert(parts, empty({
 			icon = "push",
@@ -212,10 +217,11 @@ function M.view(s: DashState): BlockView
 		}, {
 			ui.button("Retry", { key = "retry", icon = "repeat", actions = { click = "retry" } }),
 		}))
-	elseif s.error ~= nil and data == nil then
-		local label = qf.explain(s.status or 1)
-		local text = if s.status == 3 then `Run qf login {id} in a terminal.` else s.error
-		table.insert(parts, empty({ tone = "error", title = label, text = text }, {
+	elseif s.error ~= nil and (id == nil or data == nil) then
+		-- With no project, the error is the project list's (`qf projects`).
+		local status = s.status or 1
+		local label = qf.explain_read(status, if id then "the dashboard" else "the project list")
+		table.insert(parts, empty({ tone = "error", title = label, text = qf.read_error_text(status, s.error, id) }, {
 			ui.button("Retry", { key = "retry", icon = "repeat", actions = { click = "retry" } }),
 		}))
 	elseif data == nil then

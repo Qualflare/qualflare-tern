@@ -7,16 +7,26 @@ local views = require("./views")
 
 local M = {}
 
-local APP = "https://app.qualflare.com/project/"
 local SCHEME = "qualflare-tern:"
 
--- The project slug and launch number of a dashboard launch link, or nil for
--- anything else (only links to one launch are claimed).
-function M.launch_from_url(url: string): { slug: string, seq: number }?
-	if string.sub(url, 1, #APP) ~= APP then
+-- The rest of `url` after `<origin>/project/`, or nil when it is not there.
+local function project_path(url: string, origin: string): string?
+	local base = origin .. "/project/"
+	if string.sub(url, 1, #base) ~= base then
 		return nil
 	end
-	local slug, query = string.match(string.sub(url, #APP + 1), "^([^/?#]+)/launches%?([^#]*)")
+	return string.sub(url, #base + 1)
+end
+
+-- The project slug and launch number of a dashboard launch link on the
+-- configured website (`app_url`) or the production one, or nil for anything
+-- else (only links to one launch are claimed).
+function M.launch_from_url(url: string): { slug: string, seq: number }?
+	local path = project_path(url, views.app()) or project_path(url, views.DEFAULT_APP)
+	if path == nil then
+		return nil
+	end
+	local slug, query = string.match(path, "^([^/?#]+)/launches%?([^#]*)")
 	if slug == nil or query == nil then
 		return nil
 	end

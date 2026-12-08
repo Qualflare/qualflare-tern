@@ -5,7 +5,73 @@
 local ui = tern.ui
 local M = {}
 
-local APP = "https://app.qualflare.com"
+local DEFAULT_APP = "https://app.qualflare.com"
+M.DEFAULT_APP = DEFAULT_APP
+local DEFAULT_API = "https://api.qualflare.com"
+
+-- The `app_url` setting when it is an http(s) URL with a host, trailing
+-- slashes removed; else nil (unset, or a value the plugin ignores).
+local function configured_app(): string?
+	local v = tern.kv.get("app_url")
+	if type(v) == "string" then
+		local url = string.gsub(v, "/+$", "")
+		for _, prefix in { "https://", "http://" } do
+			if string.sub(url, 1, #prefix) == prefix and #url > #prefix then
+				return url
+			end
+		end
+	end
+	return nil
+end
+
+-- The website's origin: the usable `app_url` setting, else the production
+-- website.
+function M.app(): string
+	return configured_app() or DEFAULT_APP
+end
+
+-- `url` as `scheme://host[:port]/path`: drops the userinfo (`user:password@`,
+-- up to the authority's last `@`), the query and the fragment; the path is
+-- kept. qf trims spaces, Unicode ones too, off QF_API_URL and then needs it
+-- to start with `http`, so all whitespace and non-ASCII bytes before the
+-- scheme go first, as does ASCII whitespace at the end.
+function M.redact_url(url: string): string
+	url = string.match(url, "^[%s\128-\255]*(.-)%s*$") or url
+	local s, r = string.match(url, "^(%a[%w+.%-]*://)(.*)$")
+	local scheme: string, rest: string = s or "", r or url
+	local cut = string.find(rest, "[/?#]")
+	local authority = if cut then string.sub(rest, 1, cut - 1) else rest
+	local tail = if cut then string.sub(rest, cut) else ""
+	authority = string.match(authority, "^.*@(.*)$") or authority
+	tail = string.match(tail, "^[^?#]*") or ""
+	return scheme .. authority .. tail
+end
+
+-- Whether this VM already said that QF_API_URL and the website differ (host
+-- and window are separate VMs, so each says it at most once).
+local warned = false
+
+-- Opens a website URL. While QF_API_URL names another endpoint than
+-- production and app_url is unset or not a usable http(s) URL, the first
+-- open in this VM first says the website may be the wrong one. The plugin's
+-- own `qualflare-tern:` links don't come through here.
+-- `cx` is any: the analyzer can't call a method on `EffectCx | WindowCx`, and
+-- the two calls here (`toast`, and `open` with only a URL) are the same on
+-- both. The typed overloads below are what callers see.
+local function open(cx: any, url: string)
+	local api = tern.getenv("QF_API_URL")
+	if not warned and api ~= nil and api ~= "" and configured_app() == nil then
+		local shown = M.redact_url(api)
+		local trimmed = string.gsub(shown, "/+$", "")
+		if trimmed ~= DEFAULT_API then
+			warned = pcall(function()
+				cx:toast("info", `QF_API_URL points at {shown}, but the website opens on {M.app()}`, "Set app_url in the plugin settings if that is wrong.")
+			end)
+		end
+	end
+	cx:open(url)
+end
+M.open = open :: ((cx: EffectCx, url: string) -> ()) & ((cx: WindowCx, url: string) -> ())
 
 -- The dashboard slug for a `qf` identifier: the `slugs` setting, else the
 -- identifier itself (the CLI README suggests naming it after the slug).
@@ -18,15 +84,15 @@ function M.slug(identifier: string): string
 end
 
 function M.launch_url(identifier: string, seq: any): string
-	return `{APP}/project/{M.slug(identifier)}/launches?p=launch&p.seq={seq}`
+	return `{M.app()}/project/{M.slug(identifier)}/launches?p=launch&p.seq={seq}`
 end
 
 function M.cluster_url(identifier: string, id: any): string
-	return `{APP}/project/{M.slug(identifier)}/clusters/{id}`
+	return `{M.app()}/project/{M.slug(identifier)}/clusters/{id}`
 end
 
 function M.defect_url(identifier: string, seq: any): string
-	return `{APP}/project/{M.slug(identifier)}/defects?p=defect&p.seq={seq}`
+	return `{M.app()}/project/{M.slug(identifier)}/defects?p=defect&p.seq={seq}`
 end
 
 -- Marks a dashboard URL the plugin itself opens, so the link route lets it
@@ -39,11 +105,23 @@ end
 
 -- The project's home page, where the website's Overview lives.
 function M.overview_url(identifier: string): string
-	return `{APP}/project/{M.slug(identifier)}`
+	return `{M.app()}/project/{M.slug(identifier)}`
 end
 
 function M.project_url(identifier: string, page: string?): string
-	return `{APP}/project/{M.slug(identifier)}/{page or "launches"}`
+	return `{M.app()}/project/{M.slug(identifier)}/{page or "launches"}`
+end
+
+local PANE_TITLES: { [string]: string } = {
+	["qualflare.launches"] = "Qualflare",
+	["qualflare.dashboard"] = "Qualflare dashboard",
+}
+
+-- The title a Qualflare block kind gives its pane for a project. The blocks
+-- use it, and the window finds a project's open view by it.
+function M.pane_title(kind: string, identifier: string?): string
+	local base = PANE_TITLES[kind] or "Qualflare"
+	return if identifier then `{base} · {identifier}` else base
 end
 
 local STATUS_TONE: { [string]: string } = {
