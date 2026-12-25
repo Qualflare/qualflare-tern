@@ -5,7 +5,9 @@
    comment. A tag like `@v4` can be moved to other code after review; a SHA
    cannot. Local actions (`./...`) and `docker://` images are skipped.
 2. Every job sets `timeout-minutes:`. Without it a hung step holds a runner
-   for GitHub's default of six hours.
+   for GitHub's default of six hours. A job that only calls another workflow
+   (`uses:` on the job itself) is skipped: GitHub refuses the key there, and the
+   called workflow sets its own limit.
 3. Every `curl -o <file>` has a later `sha256sum -c` line naming that file,
    before the first line that unzips it, and every `*_SHA256:` value is 64
    lowercase hex characters. A download that is unpacked before it is checked,
@@ -80,6 +82,8 @@ def check_timeouts(lines):
             jobs[-1][2].append(line)
     for n, name, block in jobs:
         keys = [line for line in block if indent(line) == indent(block[0])] if block else []
+        if any(re.match(r"^\s*uses:", line) for line in keys):
+            continue
         if not any(re.match(r"^\s*timeout-minutes:", line) for line in keys):
             yield n, f"job {name} has no timeout-minutes"
 
